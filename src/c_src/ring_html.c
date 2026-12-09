@@ -833,6 +833,375 @@ RING_FUNC(ring_html_node_inner_html)
 	}
 }
 
+static bool resolve_root_node(void *pState, List *pList, lxb_dom_node_t **root_node, lxb_html_document_t **doc_ptr)
+{
+	*root_node = NULL;
+	*doc_ptr = NULL;
+
+	if (ring_vm_api_iscpointerlist(pState, pList))
+	{
+		const char *cType = ring_list_getstring(pList, 2);
+		if (strcmp(cType, RING_HTML_DOC) == 0)
+		{
+			*doc_ptr = (lxb_html_document_t *)ring_list_getpointer(pList, 1);
+			*root_node = lxb_dom_interface_node(*doc_ptr);
+		}
+		else if (strcmp(cType, RING_HTML_NODE) == 0)
+		{
+			*root_node = (lxb_dom_node_t *)ring_list_getpointer(pList, 1);
+			*doc_ptr = (lxb_html_document_t *)((*root_node)->owner_document);
+		}
+	}
+
+	return (*root_node != NULL && *doc_ptr != NULL);
+}
+
+static lxb_status_t collect_elements_by(lxb_dom_node_t *root_node, lxb_html_document_t *doc_ptr, bool by_class, const lxb_char_t *name, size_t name_len, lxb_dom_collection_t *collection)
+{
+	if (by_class)
+	{
+		return lxb_dom_node_by_class_name(root_node, collection, name, name_len);
+	}
+	return lxb_dom_node_by_tag_name(root_node, collection, name, name_len);
+}
+
+RING_FUNC(ring_html_by_id)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *root_node = NULL;
+	lxb_html_document_t *doc_ptr = NULL;
+	if (!resolve_root_node(RING_API_STATE, RING_API_GETLIST(1), &root_node, &doc_ptr))
+	{
+		RING_API_ERROR("Invalid document or node pointer provided to getElementById().");
+		return;
+	}
+
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	lxb_dom_node_t *element = lxb_dom_node_by_id(root_node, name, name_len);
+	if (element != NULL)
+	{
+		RING_API_RETMANAGEDCPOINTER(element, RING_HTML_NODE, NULL);
+	}
+}
+
+RING_FUNC(ring_html_elements_by_tag_name)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *root_node = NULL;
+	lxb_html_document_t *doc_ptr = NULL;
+	if (!resolve_root_node(RING_API_STATE, RING_API_GETLIST(1), &root_node, &doc_ptr))
+	{
+		RING_API_ERROR("Invalid document or node pointer provided to getElementsByTagName().");
+		return;
+	}
+
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	lxb_dom_collection_t *collection = lxb_dom_collection_make(&doc_ptr->dom_document, 16);
+	collect_elements_by(root_node, doc_ptr, false, name, name_len, collection);
+
+	List *pResultList = RING_API_NEWLIST;
+
+	if (collection != NULL)
+	{
+		for (size_t i = 0; i < lxb_dom_collection_length(collection); i++)
+		{
+			lxb_dom_element_t *element = lxb_dom_collection_element(collection, i);
+			List *pNodeList = ring_list_newlist_gc(RING_API_STATE, pResultList);
+
+			ring_list_addcpointer_gc(RING_API_STATE, pNodeList, element, RING_HTML_NODE);
+		}
+	}
+
+	lxb_dom_collection_destroy(collection, true);
+
+	RING_API_RETLIST(pResultList);
+}
+
+RING_FUNC(ring_html_elements_by_class_name)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *root_node = NULL;
+	lxb_html_document_t *doc_ptr = NULL;
+	if (!resolve_root_node(RING_API_STATE, RING_API_GETLIST(1), &root_node, &doc_ptr))
+	{
+		RING_API_ERROR("Invalid document or node pointer provided to getElementsByClassName().");
+		return;
+	}
+
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	lxb_dom_collection_t *collection = lxb_dom_collection_make(&doc_ptr->dom_document, 16);
+	collect_elements_by(root_node, doc_ptr, true, name, name_len, collection);
+
+	List *pResultList = RING_API_NEWLIST;
+
+	if (collection != NULL)
+	{
+		for (size_t i = 0; i < lxb_dom_collection_length(collection); i++)
+		{
+			lxb_dom_element_t *element = lxb_dom_collection_element(collection, i);
+			List *pNodeList = ring_list_newlist_gc(RING_API_STATE, pResultList);
+
+			ring_list_addcpointer_gc(RING_API_STATE, pNodeList, element, RING_HTML_NODE);
+		}
+	}
+
+	lxb_dom_collection_destroy(collection, true);
+
+	RING_API_RETLIST(pResultList);
+}
+
+static lxb_status_t match_callback(lxb_dom_node_t *node, lxb_css_selector_specificity_t spec, void *ctx)
+{
+	(void)node;
+	(void)spec;
+	*(bool *)ctx = true;
+	return LXB_STATUS_OK;
+}
+
+RING_FUNC(ring_html_node_matches)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	if (node == NULL)
+	{
+		RING_API_ERROR("Invalid node pointer.");
+		return;
+	}
+
+	const lxb_char_t *selector_str = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t selector_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	lxb_status_t status;
+	lxb_css_parser_t *parser = lxb_css_parser_create();
+	status = lxb_css_parser_init(parser, NULL);
+
+	lxb_css_selector_list_t *list = lxb_css_selectors_parse(parser, selector_str, selector_len);
+	if (list == NULL)
+	{
+		RING_API_ERROR("Failed to parse CSS selector.");
+		lxb_css_parser_destroy(parser, true);
+		return;
+	}
+
+	lxb_selectors_t *selectors = lxb_selectors_create();
+	status = lxb_selectors_init(selectors);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to init selectors object.");
+		lxb_css_selector_list_destroy(list);
+		lxb_css_parser_destroy(parser, true);
+		lxb_selectors_destroy(selectors, true);
+		return;
+	}
+
+	bool matched = false;
+	status = lxb_selectors_match_node(selectors, node, list, match_callback, &matched);
+
+	lxb_css_selector_list_destroy(list);
+	lxb_selectors_destroy(selectors, true);
+	lxb_css_parser_destroy(parser, true);
+
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to match CSS selector.");
+		return;
+	}
+
+	RING_API_RETNUMBER(matched);
+}
+
+RING_FUNC(ring_html_node_clone)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISNUMBER(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	bool deep = (RING_API_GETNUMBER(2) != 0);
+
+	if (node == NULL)
+	{
+		RING_API_ERROR("Invalid node pointer.");
+		return;
+	}
+
+	lxb_dom_node_t *clone = lxb_dom_node_clone(node, deep);
+	if (clone == NULL)
+	{
+		RING_API_ERROR("Failed to clone node.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(clone, RING_HTML_NODE, NULL);
+}
+
+RING_FUNC(ring_html_node_replace_child)
+{
+	if (RING_API_PARACOUNT != 3 || !RING_API_ISCPOINTER(1) || !RING_API_ISCPOINTER(2) || !RING_API_ISCPOINTER(3))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *parent = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	lxb_dom_node_t *new_node = (lxb_dom_node_t *)RING_API_GETCPOINTER(2, RING_HTML_NODE);
+	lxb_dom_node_t *old_child = (lxb_dom_node_t *)RING_API_GETCPOINTER(3, RING_HTML_NODE);
+
+	if (parent == NULL || new_node == NULL || old_child == NULL)
+	{
+		RING_API_ERROR("Invalid node pointer.");
+		return;
+	}
+
+	lxb_dom_exception_code_t code = lxb_dom_node_replace_child(parent, new_node, old_child);
+	if (code != LXB_DOM_EXCEPTION_OK)
+	{
+		RING_API_ERROR("Failed to replace child node.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_node_child_nodes)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	List *pResultList = RING_API_NEWLIST;
+
+	if (node != NULL)
+	{
+		lxb_dom_node_t *child = node->first_child;
+		while (child != NULL)
+		{
+			List *pNodeList = ring_list_newlist_gc(RING_API_STATE, pResultList);
+
+			ring_list_addcpointer_gc(RING_API_STATE, pNodeList, child, RING_HTML_NODE);
+			child = child->next;
+		}
+	}
+	RING_API_RETLIST(pResultList);
+}
+
+RING_FUNC(ring_html_node_type)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+
+	if (node != NULL)
+	{
+		RING_API_RETNUMBER(node->type);
+	}
+}
+
+RING_FUNC(ring_html_node_name)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+
+	if (node != NULL)
+	{
+		size_t len;
+		const lxb_char_t *name = lxb_dom_node_name(node, &len);
+		if (name != NULL)
+		{
+			RING_API_RETSTRING2((const char *)name, (int)len);
+		}
+	}
+}
+
+RING_FUNC(ring_html_create_comment)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+	const lxb_char_t *data = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t data_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (document == NULL)
+	{
+		RING_API_ERROR("Invalid document pointer.");
+		return;
+	}
+
+	lxb_dom_comment_t *comment = lxb_dom_document_create_comment(&document->dom_document, data, data_len);
+	if (comment == NULL)
+	{
+		RING_API_ERROR("Failed to create comment node.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(comment, RING_HTML_NODE, NULL);
+}
+
+RING_FUNC(ring_html_create_document_fragment)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+
+	if (document == NULL)
+	{
+		RING_API_ERROR("Invalid document pointer.");
+		return;
+	}
+
+	lxb_dom_document_fragment_t *fragment = lxb_dom_document_create_document_fragment(&document->dom_document);
+	if (fragment == NULL)
+	{
+		RING_API_ERROR("Failed to create document fragment.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(fragment, RING_HTML_NODE, NULL);
+}
+
 RING_LIBINIT
 {
 	RING_API_REGISTER("html_parse", ring_html_parse);
@@ -871,4 +1240,16 @@ RING_LIBINIT
 	RING_API_REGISTER("html_node_last_child", ring_html_node_last_child);
 
 	RING_API_REGISTER("html_node_inner_html", ring_html_node_inner_html);
+
+	RING_API_REGISTER("html_by_id", ring_html_by_id);
+	RING_API_REGISTER("html_elements_by_tag_name", ring_html_elements_by_tag_name);
+	RING_API_REGISTER("html_elements_by_class_name", ring_html_elements_by_class_name);
+	RING_API_REGISTER("html_node_matches", ring_html_node_matches);
+	RING_API_REGISTER("html_node_clone", ring_html_node_clone);
+	RING_API_REGISTER("html_node_replace_child", ring_html_node_replace_child);
+	RING_API_REGISTER("html_node_child_nodes", ring_html_node_child_nodes);
+	RING_API_REGISTER("html_node_type", ring_html_node_type);
+	RING_API_REGISTER("html_node_name", ring_html_node_name);
+	RING_API_REGISTER("html_create_comment", ring_html_create_comment);
+	RING_API_REGISTER("html_create_document_fragment", ring_html_create_document_fragment);
 }

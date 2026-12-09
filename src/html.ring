@@ -27,6 +27,35 @@ class HTML
 	func findAttr selector, attrName
 		return html_find_attr(pDoc, selector, attrName)
 
+	# Get the first element with the given id
+	# Returns: HTMLNode or NULL
+	func getElementById id
+		pElement = html_by_id(pDoc, id)
+		if not isNull(pElement)
+			return new HTMLNode(pElement)
+		ok
+		return NULL
+
+	# Get all elements with the given tag name
+	# Returns: list of HTMLNode objects
+	func getElementsByTagName tagName
+		aNodes = html_elements_by_tag_name(pDoc, tagName)
+		aResult = []
+		for pNode in aNodes
+			aResult + new HTMLNode(pNode)
+		next
+		return aResult
+
+	# Get all elements with the given class name
+	# Returns: list of HTMLNode objects
+	func getElementsByClassName className
+		aNodes = html_elements_by_class_name(pDoc, className)
+		aResult = []
+		for pNode in aNodes
+			aResult + new HTMLNode(pNode)
+		next
+		return aResult
+
 	# Get the <body> element
 	# Returns: HTMLNode or NULL
 	func body
@@ -51,6 +80,24 @@ class HTML
 		pNode = html_create_text_node(pDoc, text)
 		if not isNull(pNode)
 			return new HTMLNode(pNode)
+		ok
+		return NULL
+
+	# Create a new comment node with the given text
+	# Returns: HTMLNode (not attached to DOM until inserted)
+	func createComment text
+		pComment = html_create_comment(pDoc, text)
+		if not isNull(pComment)
+			return new HTMLNode(pComment)
+		ok
+		return NULL
+
+	# Create a new empty document fragment
+	# Returns: HTMLNode (not attached to DOM until inserted)
+	func createDocumentFragment
+		pFragment = html_create_document_fragment(pDoc)
+		if not isNull(pFragment)
+			return new HTMLNode(pFragment)
 		ok
 		return NULL
 
@@ -109,12 +156,100 @@ class HTMLNode
 		ok
 		return html_find_attr(pNode, selector, attrName)
 
+	# Get the first descendant element with the given id
+	# Returns: HTMLNode or NULL
+	func getElementById id
+		if isNull(pNode)
+			return NULL
+		ok
+		pElement = html_by_id(pNode, id)
+		if not isNull(pElement)
+			return new HTMLNode(pElement)
+		ok
+		return NULL
+
+	# Get all descendant elements with the given tag name
+	# Returns: list of HTMLNode objects
+	func getElementsByTagName tagName
+		if isNull(pNode)
+			return []
+		ok
+		aNodes = html_elements_by_tag_name(pNode, tagName)
+		aResult = []
+		for pChildNode in aNodes
+			aResult + new HTMLNode(pChildNode)
+		next
+		return aResult
+
+	# Get all descendant elements with the given class name
+	# Returns: list of HTMLNode objects
+	func getElementsByClassName className
+		if isNull(pNode)
+			return []
+		ok
+		aNodes = html_elements_by_class_name(pNode, className)
+		aResult = []
+		for pChildNode in aNodes
+			aResult + new HTMLNode(pChildNode)
+		next
+		return aResult
+
+	# Check whether this node matches the given CSS selector
+	# Returns: true or false
+	func matches selector
+		if isNull(pNode)
+			return false
+		ok
+		return html_node_matches(pNode, selector)
+
+	# Get the nearest ancestor (including self) matching the CSS selector
+	# Returns: HTMLNode or NULL
+	func closest selector
+		pCurrent = new HTMLNode(pNode)
+		while not isNull(pCurrent)
+			if pCurrent.matches(selector)
+				return pCurrent
+			ok
+			pCurrent = pCurrent.parent()
+		end
+		return NULL
+
+	# The raw C pointer of this node (used for identity comparisons)
+	func _ptr
+		if islist(pNode)
+			return pNode[1]
+		ok
+		return pNode
+
+	# Check whether the given node is this node or one of its descendants
+	# Returns: true or false
+	func contains otherNode
+		if isNull(pNode) or isNull(otherNode)
+			return false
+		ok
+		pCurrent = otherNode
+		while not isNull(pCurrent)
+			if pCurrent._ptr() = _ptr()
+				return true
+			ok
+			pCurrent = pCurrent.parent()
+		end
+		return false
+
 	# Get the combined text content of this node and its descendants
 	func text
 		if isNull(pNode)
 			return NULL
 		ok
 		return html_node_text(pNode)
+
+	# Alias for text(): the combined text content (DOM `textContent`)
+	func textContent
+		return text()
+
+	# Set the text content, replacing all children (DOM `textContent` setter)
+	func setTextContent content
+		setInnerText(content)
 
 	# Get the outer HTML of this element (including the tag itself)
 	func html
@@ -129,6 +264,20 @@ class HTMLNode
 			return NULL
 		ok
 		return html_node_tag(pNode)
+
+	# Get the numeric node type (1=element, 3=text, 8=comment, 9=document, 11=fragment, ...)
+	func nodeType
+		if isNull(pNode)
+			return NULL
+		ok
+		return html_node_type(pNode)
+
+	# Get the node name (tag name for elements, "#text"/"#comment"/... otherwise)
+	func nodeName
+		if isNull(pNode)
+			return NULL
+		ok
+		return html_node_name(pNode)
 
 	# Get the value of an attribute
 	func attr name
@@ -202,6 +351,19 @@ class HTMLNode
 		next
 		return aResult
 
+	# Get all child nodes, including text and comment nodes
+	# Returns: list of HTMLNode objects
+	func childNodes
+		if isNull(pNode)
+			return []
+		ok
+		aNodes = html_node_child_nodes(pNode)
+		aResult = []
+		for node in aNodes
+			aResult + new HTMLNode(node)
+		next
+		return aResult
+
 	# Check if an attribute exists
 	# Returns: true or false
 	func has_attr name
@@ -233,6 +395,26 @@ class HTMLNode
 		ok
 		newPointer = newNode.pNode
 		html_node_insert_after(pNode, newPointer)
+
+	# Replace an existing child node with a new node
+	func replaceChild newNode, oldNode
+		if isNull(pNode) or isNull(newNode) or isNull(oldNode)
+			raise("Cannot replace child: invalid node")
+		ok
+		html_node_replace_child(pNode, newNode.pNode, oldNode.pNode)
+
+	# Create a copy of this node
+	# If deep is true, the children are cloned as well
+	# Returns: HTMLNode (not attached to DOM until inserted)
+	func cloneNode deep
+		if isNull(pNode)
+			return NULL
+		ok
+		pClone = html_node_clone(pNode, deep)
+		if not isNull(pClone)
+			return new HTMLNode(pClone)
+		ok
+		return NULL
 
 	# Remove this element from the DOM
 	func remove

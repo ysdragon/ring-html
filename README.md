@@ -97,11 +97,16 @@ The main document parser class.
 | `new HTML(html)` | Parse HTML string and create document |
 | `find(selector)` | Find all elements matching CSS selector → `[HTMLNode, ...]` |
 | `findAttr(selector, attrName)` | Find all elements matching CSS selector and return attribute values → `[string, ...]` |
+| `getElementById(id)` | Get the first element with the given id → `HTMLNode` or `NULL` |
+| `getElementsByTagName(tagName)` | Get all elements with the given tag name → `[HTMLNode, ...]` |
+| `getElementsByClassName(className)` | Get all elements with the given class name → `[HTMLNode, ...]` |
 | `body()` | Get the `<body>` element → `HTMLNode` |
 | `head()` | Get the `<head>` element → `HTMLNode` |
 | `root()` / `html()` | Get the `<html>` root element → `HTMLNode` |
 | `createNode(tagName)` | Create a new element → `HTMLNode` |
 | `createTextNode(text)` | Create a new text node → `HTMLNode` |
+| `createComment(text)` | Create a new comment node → `HTMLNode` |
+| `createDocumentFragment()` | Create a new document fragment → `HTMLNode` |
 
 ### HTMLNode Class
 
@@ -111,7 +116,8 @@ Represents a DOM node with full navigation and manipulation capabilities.
 
 | Method | Description |
 |--------|-------------|
-| `text()` | Get combined text content of node and children |
+| `text()` / `textContent()` | Get combined text content of node and children |
+| `setTextContent(text)` | Set text content, replacing all children |
 | `html()` | Get outer HTML (includes the tag itself) |
 | `innerHTML()` | Get inner HTML (children only) |
 | `tag()` | Get tag name (e.g., `"div"`, `"p"`) |
@@ -132,8 +138,17 @@ Represents a DOM node with full navigation and manipulation capabilities.
 |--------|-------------|
 | `find(selector)` | Find descendants matching selector |
 | `findAttr(selector, attrName)` | Find descendants matching selector and return attribute values → `[string, ...]` |
+| `getElementById(id)` | Get the first descendant with the given id → `HTMLNode` or `NULL` |
+| `getElementsByTagName(tagName)` | Get all descendants with the given tag name → `[HTMLNode, ...]` |
+| `getElementsByClassName(className)` | Get all descendants with the given class name → `[HTMLNode, ...]` |
+| `matches(selector)` | Check whether this node matches the CSS selector → `bool` |
+| `closest(selector)` | Get the nearest ancestor (including self) matching the selector → `HTMLNode` or `NULL` |
+| `contains(other)` | Check whether `other` is this node or one of its descendants → `bool` |
 | `parent()` | Get parent node |
 | `children()` | Get all child nodes → `[HTMLNode, ...]` |
+| `childNodes()` | Get all child nodes, including text and comment nodes |
+| `nodeType()` | Get the numeric node type (1=element, 3=text, 8=comment, 11=fragment, ...) |
+| `nodeName()` | Get the node name (tag name for elements, `#text`/`#comment`/... otherwise) |
 | `firstChild()` | Get first child element |
 | `lastChild()` | Get last child element |
 | `next_sibling()` | Get next sibling node |
@@ -144,6 +159,8 @@ Represents a DOM node with full navigation and manipulation capabilities.
 | Method | Description |
 |--------|-------------|
 | `appendChild(node)` | Append a child node |
+| `replaceChild(newNode, oldNode)` | Replace an existing child node |
+| `cloneNode(deep)` | Clone this node; pass `1` to also clone its children → `HTMLNode` |
 | `insertBefore(node)` | Insert node before this one |
 | `insertAfter(node)` | Insert node after this one |
 | `remove()` | Remove this node from DOM |
