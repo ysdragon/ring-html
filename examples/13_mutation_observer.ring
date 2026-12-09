@@ -15,9 +15,9 @@ nAttr = 0
 see "=== RingHTML: Mutation Observer Example ===" + nl + nl
 
 obs = new MutationObserver(NULL)
-obs.inserted("onInserted")
-obs.removed("onRemoved")
-obs.attrChanged("onAttrChanged")
+obs.inserted(:onInserted)
+obs.removed(:onRemoved)
+obs.attrChanged(:onAttrChanged)
 
 see "Parsing with observer attached (events fire during parse):" + nl
 doc = new HTML([:html = '<html><body><p id="x">hi</p></body></html>', :mutations = obs])
