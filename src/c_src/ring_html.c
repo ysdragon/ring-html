@@ -2776,73 +2776,31 @@ static void free_observer_of_document(lxb_html_document_t *document)
 	}
 }
 
-/* Dispatch via the fast-call pattern (loadfunc + push + call2 + fetch),
- * as used by ring-webview for its bind/event callbacks. The function is
- * located by a linear scan of the global functions map: the regular
- * ring_vm_loadfunc2() only searches the current file's map (and current
- * class methods), so handlers defined in the user's main script are not
- * found when dispatching from inside library methods (e.g. HTML.init);
- * the global map's hashtable may also be stale (generated before the
- * main script was fully parsed), hence the linear scan. */
+/* Dispatch via the fast-call pattern (loadfunc + push + call2 + fetch):
+ * save the stack state, load the handler, push its arguments, run the VM
+ * until the call returns, then restore the stack.
+ *
+ * ring_vm_loadfunc2() only searches the current file's functions map (and
+ * the current class methods), so handlers defined in the user's main
+ * script are not found when dispatching from inside library methods
+ * (e.g. HTML.init). To find them, the VM's functions map is temporarily
+ * pointed at the global map. Its hashtable is rebuilt first: it can be
+ * stale because it may have been generated before the main script was
+ * fully parsed. Only exported Ring APIs are used here (the VM's internal
+ * func-call helpers are not exported from the Windows DLL). */
 
 static int observer_loadfunc_global(VM *pVM, const char *cStr)
 {
-	List *pGlobalMap = pVM->pRingState->pRingFunctionsMap;
-	List *pList2 = NULL;
-	FuncCall *pFuncCall;
-	unsigned int i;
+	List *saved_map = pVM->pFunctionsMap;
+	List *global_map = pVM->pRingState->pRingFunctionsMap;
+	int loaded;
 
-	for (i = 1; i <= ring_list_getsize(pGlobalMap); i++)
-	{
-		List *pEntry = ring_list_getlist(pGlobalMap, i);
-		const char *cEntryName = ring_list_getstring(pEntry, RING_FUNCMAP_NAME);
+	ring_list_genhashtable2_gc(pVM->pRingState, global_map);
+	pVM->pFunctionsMap = global_map;
+	loaded = ring_vm_loadfunc2(pVM, cStr, RING_FALSE);
+	pVM->pFunctionsMap = saved_map;
 
-		if (cEntryName != NULL && strlen(cEntryName) == strlen(cStr) && lexbor_str_data_ncasecmp((const lxb_char_t *)cEntryName, (const lxb_char_t *)cStr, strlen(cStr)) != 0)
-		{
-			pList2 = pEntry;
-			break;
-		}
-	}
-
-	if (pList2 == NULL)
-	{
-		return ring_vm_loadfunc2(pVM, cStr, RING_FALSE);
-	}
-
-	if (ring_list_getint(pList2, RING_FUNCMAP_PRIVATEFLAG) == 1)
-	{
-		return RING_FALSE;
-	}
-
-	pFuncCall = ring_vm_funccallnew(pVM);
-	if (pFuncCall == NULL)
-	{
-		return RING_TRUE;
-	}
-
-	pFuncCall->nType = RING_FUNCTYPE_SCRIPT;
-	pFuncCall->cName = cStr;
-	pFuncCall->nPC = ring_list_getint(pList2, RING_FUNCMAP_PC);
-	pFuncCall->nSP = pVM->nSP;
-	pFuncCall->pFunc = NULL;
-	pFuncCall->cFileName = pVM->cFileName;
-	pVM->cPrevFileName = pVM->cFileName;
-	pVM->cFileName = ring_list_getstring(pList2, RING_FUNCMAP_FILENAME);
-	pFuncCall->cNewFileName = pVM->cFileName;
-	pFuncCall->lMethod = 0;
-	pFuncCall->nLineNumber = RING_VM_IR_GETLINENUMBER;
-	pFuncCall->nListStart = pVM->nListStart;
-	pFuncCall->nNestedLists = ring_list_getsize(pVM->pNestedLists);
-	ring_vm_newnestedlists(pVM);
-	pFuncCall->nLoadAddressScope = pVM->nLoadAddressScope;
-	pVM->nLoadAddressScope = RING_VARSCOPE_NOTHING;
-
-	if (pVM->lInsideBraceFlag == 0)
-	{
-		ring_vm_funccalluseloadfuncp(pVM, pFuncCall, RING_FALSE);
-	}
-
-	return RING_TRUE;
+	return loaded;
 }
 
 static void observer_dispatch(ring_observer_t *obs, const char *func_name, lxb_dom_node_t *node,
