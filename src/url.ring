@@ -1,6 +1,7 @@
 # RingHTML URL utilities, powered by the Lexbor URL parser
 # (WHATWG URL compliant parsing, resolution and URLSearchParams)
 
+# A WHATWG URL: parsing, resolution against a base URL, and its parts.
 class URL
 	pURL
 
@@ -29,6 +30,7 @@ class URL
 	func href
 		return url_href(pURL)
 
+	# The full serialized URL (same as href())
 	func toString
 		return href()
 
@@ -44,9 +46,11 @@ class URL
 		ok
 		return cScheme + ":"
 
+	# The username, or "" if there is none
 	func username
 		return url_username(pURL)
 
+	# The password, or "" if there is none
 	func password
 		return url_password(pURL)
 
@@ -103,6 +107,7 @@ class URL
 	func resolve reference
 		return new URL([:url = reference, :base = href()])
 
+# The query parameters of a URL (application/x-www-form-urlencoded).
 class URLSearchParams
 	pParams
 

@@ -11,10 +11,12 @@
 [release-version]: https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fysdragon%2Fring-html%2Fmaster%2Fpackage.ring&search=%3Aversion\s*%3D\s*%22([^%22]%2B)%22&replace=%241&style=for-the-badge&label=version&labelColor=414868&color=7664C6
 [license]: https://img.shields.io/github/license/ysdragon/ring-html?style=for-the-badge&logo=opensourcehardware&label=License&logoColor=C0CAF5&labelColor=414868&color=8c73cc
 [issues]: https://img.shields.io/github/issues/ysdragon/ring-html?style=for-the-badge&logo=github&logoColor=C0CAF5&labelColor=414868&color=8c73cc
+[docs]: https://img.shields.io/badge/docs-online-2D54CB.svg?style=for-the-badge&labelColor=414868&color=8c73cc
 
 [![][language-ring]](https://ring-lang.github.io/)
 [![][last-commit]](https://github.com/ysdragon/ring-html/pulse)
 [![][release-version]](https://github.com/ysdragon/ring-html/releases/latest)
+[![][docs]](https://ysdragon.github.io/ring-html/)
 [![][license]](https://github.com/ysdragon/ring-html/blob/main/LICENSE)
 [![][issues]](https://github.com/ysdragon/ring-html/issues)
 
@@ -85,6 +87,10 @@ next
 ```
 
 For more advanced examples, see the [`examples/`](examples/) directory.
+
+## 📖 Documentation
+
+The full documentation is online at **[ysdragon.github.io/ring-html](https://ysdragon.github.io/ring-html/)**: a getting-started guide, a guide to parsing, DOM helpers, styles, URLs and mutation observers, the examples, and a complete API reference generated from the source. Its pages are Markdown files in [`docs/`](docs/), built with [ringdoc](https://github.com/ringpackages/ringdoc).
 
 ## 📚 API Reference
 
@@ -322,6 +328,18 @@ If you want to contribute to the development of RingHTML or build it from source
    ```
 
 The compiled library will be placed in the `lib/<os>/<arch>` directory.
+
+### Building the Documentation
+
+The site is made with [ringdoc](https://github.com/ringpackages/ringdoc) from the Markdown pages in `docs/src`:
+
+```sh
+ringpm install ringdoc from ringpackages
+cd docs
+ringdoc build
+```
+
+The built site is written to `docs/site` (not committed); GitHub Actions builds it and publishes it to GitHub Pages on every push to `master`.
 
 ## Platform Support
 
