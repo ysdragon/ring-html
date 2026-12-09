@@ -14,15 +14,21 @@
 #define RING_URL "URL"
 #define RING_URL_SEARCH_PARAMS "URL_SEARCH_PARAMS"
 
+static void free_observer_of_document(lxb_html_document_t *document);
+static void observer_reinstall_if_present(lxb_html_document_t *document);
+static bool install_observer(lxb_html_document_t *document, void *pVM, const char *names[4]);
+static bool read_observer_names(void *pPointer, int nPara, const char *names[4]);
+
 void free_html_doc(void *pState, void *pDoc)
 {
 	if (pDoc != NULL)
 	{
+		free_observer_of_document((lxb_html_document_t *)pDoc);
 		lxb_html_document_destroy((lxb_html_document_t *)pDoc);
 	}
 }
 
-static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length, bool scripting, bool styles)
+static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length, bool scripting, bool styles, void *pVM, const char * const *observer_names)
 {
 	lxb_html_parser_t *parser = lxb_html_parser_create();
 	if (parser == NULL)
@@ -40,7 +46,7 @@ static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length
 
 	lxb_html_document_t *document;
 
-	if (styles)
+	if (styles || observer_names != NULL)
 	{
 		document = lxb_html_parse_chunk_begin(parser);
 		if (document == NULL)
@@ -49,7 +55,15 @@ static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length
 			return NULL;
 		}
 
-		if (lxb_style_init(document) != LXB_STATUS_OK)
+		if (styles && lxb_style_init(document) != LXB_STATUS_OK)
+		{
+			lxb_html_parse_chunk_end(parser);
+			lxb_html_document_destroy(document);
+			lxb_html_parser_destroy(parser);
+			return NULL;
+		}
+
+		if (observer_names != NULL && !install_observer(document, pVM, (const char **)observer_names))
 		{
 			lxb_html_parse_chunk_end(parser);
 			lxb_html_document_destroy(document);
@@ -83,7 +97,7 @@ static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length
 RING_FUNC(ring_html_parse)
 {
 	int paracount = RING_API_PARACOUNT;
-	if ((paracount != 1 && paracount != 2 && paracount != 3) || !RING_API_ISSTRING(1))
+	if ((paracount != 1 && paracount != 2 && paracount != 3 && paracount != 4) || !RING_API_ISSTRING(1))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
@@ -92,6 +106,8 @@ RING_FUNC(ring_html_parse)
 	size_t html_len = (size_t)RING_API_GETSTRINGSIZE(1);
 	bool scripting = false;
 	bool styles = false;
+	const char *observer_names[4] = {"", "", "", ""};
+	const char **observer_arg = NULL;
 	if (paracount >= 2)
 	{
 		if (!RING_API_ISNUMBER(2))
@@ -101,7 +117,7 @@ RING_FUNC(ring_html_parse)
 		}
 		scripting = (RING_API_GETNUMBER(2) != 0);
 	}
-	if (paracount == 3)
+	if (paracount >= 3)
 	{
 		if (!RING_API_ISNUMBER(3))
 		{
@@ -110,8 +126,12 @@ RING_FUNC(ring_html_parse)
 		}
 		styles = (RING_API_GETNUMBER(3) != 0);
 	}
+	if (paracount == 4 && read_observer_names(pPointer, 4, observer_names))
+	{
+		observer_arg = observer_names;
+	}
 
-	lxb_html_document_t *document = parse_document(html, html_len, scripting, styles);
+	lxb_html_document_t *document = parse_document(html, html_len, scripting, styles, pPointer, observer_arg);
 	if (document == NULL)
 	{
 		RING_API_ERROR("Failed to parse HTML.");
@@ -271,7 +291,7 @@ RING_FUNC(ring_html_detect_encoding)
 RING_FUNC(ring_html_parse_bytes)
 {
 	int paracount = RING_API_PARACOUNT;
-	if ((paracount != 2 && paracount != 3) || !RING_API_ISSTRING(1) || !RING_API_ISNUMBER(2))
+	if ((paracount != 2 && paracount != 3 && paracount != 4) || !RING_API_ISSTRING(1) || !RING_API_ISNUMBER(2))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
@@ -280,7 +300,9 @@ RING_FUNC(ring_html_parse_bytes)
 	size_t data_len = (size_t)RING_API_GETSTRINGSIZE(1);
 	bool scripting = (RING_API_GETNUMBER(2) != 0);
 	bool styles = false;
-	if (paracount == 3)
+	const char *observer_names[4] = {"", "", "", ""};
+	const char **observer_arg = NULL;
+	if (paracount >= 3)
 	{
 		if (!RING_API_ISNUMBER(3))
 		{
@@ -289,6 +311,10 @@ RING_FUNC(ring_html_parse_bytes)
 		}
 		styles = (RING_API_GETNUMBER(3) != 0);
 	}
+	if (paracount == 4 && read_observer_names(pPointer, 4, observer_names))
+	{
+		observer_arg = observer_names;
+	}
 
 	const lxb_encoding_data_t *enc_data = detect_encoding_data(data, data_len);
 	lxb_html_document_t *document = NULL;
@@ -296,7 +322,7 @@ RING_FUNC(ring_html_parse_bytes)
 	if (enc_data == NULL || enc_data->encoding == LXB_ENCODING_UTF_8)
 	{
 		lxb_encoding_utf_8_skip_bom(&data, &data_len);
-		document = parse_document(data, data_len, scripting, styles);
+		document = parse_document(data, data_len, scripting, styles, pPointer, observer_arg);
 	}
 	else
 	{
@@ -320,7 +346,7 @@ RING_FUNC(ring_html_parse_bytes)
 			return;
 		}
 
-		document = parse_document(decoded, decoded_len, scripting, styles);
+		document = parse_document(decoded, decoded_len, scripting, styles, pPointer, observer_arg);
 		lexbor_free(decoded);
 	}
 
@@ -1605,14 +1631,16 @@ void free_html_parser(void *pState, void *pWrapped)
 RING_FUNC(ring_html_parser_create)
 {
 	int paracount = RING_API_PARACOUNT;
-	if ((paracount != 1 && paracount != 2) || !RING_API_ISNUMBER(1))
+	if ((paracount != 1 && paracount != 2 && paracount != 3) || !RING_API_ISNUMBER(1))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
 	}
 	bool scripting = (RING_API_GETNUMBER(1) != 0);
 	bool styles = false;
-	if (paracount == 2)
+	const char *observer_names[4] = {"", "", "", ""};
+	bool has_observer = false;
+	if (paracount >= 2)
 	{
 		if (!RING_API_ISNUMBER(2))
 		{
@@ -1620,6 +1648,10 @@ RING_FUNC(ring_html_parser_create)
 			return;
 		}
 		styles = (RING_API_GETNUMBER(2) != 0);
+	}
+	if (paracount == 3)
+	{
+		has_observer = read_observer_names(pPointer, 3, observer_names);
 	}
 
 	ring_html_parser_t *wrapped = (ring_html_parser_t *)lexbor_calloc(1, sizeof(ring_html_parser_t));
@@ -1651,6 +1683,13 @@ RING_FUNC(ring_html_parser_create)
 	{
 		free_html_parser(RING_API_STATE, wrapped);
 		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	if (has_observer && !install_observer(wrapped->doc, pPointer, observer_names))
+	{
+		free_html_parser(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to enable mutation observer.");
 		return;
 	}
 
@@ -1731,6 +1770,8 @@ static bool ensure_styles(lxb_html_document_t *document)
 		{
 			return false;
 		}
+
+		observer_reinstall_if_present(document);
 	}
 
 	return true;
@@ -2650,6 +2691,626 @@ RING_FUNC(ring_url_search_params_serialize)
 	}
 }
 
+/* Mutation observer support:
+ * A per-document observer state is kept in doc->user. Our mutation tables
+ * chain to the previously installed tables (HTML default or Style) first,
+ * then dispatch to a named global Ring function via the fast-call pattern.
+ * Dispatch is skipped on Ring subthread VMs (lRunFromSubThread), where
+ * nested VM calls from within lexbor are unsafe (verified by probing);
+ * the previous tables still run, so parsing/styles are unaffected. */
+
+#define RING_OBSERVER_MAGIC 0x4F424552u /* 'OBER' */
+
+typedef struct
+{
+	uint32_t magic;
+	void *pVM;
+	char *func_inserted;
+	char *func_removed;
+	char *func_moved;
+	char *func_attr;
+	const lxb_dom_document_mutation_cb_t *prev_mutation;
+	const lxb_dom_document_attr_mutation_cb_t *prev_attr_mutation;
+}
+ring_observer_t;
+
+static char *observer_strdup(const char *str)
+{
+	size_t length;
+	char *copy;
+
+	if (str == NULL)
+	{
+		str = "";
+	}
+
+	length = strlen(str) + 1;
+	copy = (char *)lexbor_malloc(length);
+	if (copy != NULL)
+	{
+		memcpy(copy, str, length);
+	}
+
+	return copy;
+}
+
+static void observer_free_names(ring_observer_t *obs)
+{
+	lexbor_free(obs->func_inserted);
+	lexbor_free(obs->func_removed);
+	lexbor_free(obs->func_moved);
+	lexbor_free(obs->func_attr);
+	obs->func_inserted = NULL;
+	obs->func_removed = NULL;
+	obs->func_moved = NULL;
+	obs->func_attr = NULL;
+}
+
+static ring_observer_t *get_observer(lxb_dom_document_t *doc)
+{
+	ring_observer_t *obs;
+
+	if (doc == NULL || doc->user == NULL)
+	{
+		return NULL;
+	}
+
+	obs = (ring_observer_t *)doc->user;
+	if (obs->magic != RING_OBSERVER_MAGIC)
+	{
+		return NULL;
+	}
+
+	return obs;
+}
+
+static void free_observer_of_document(lxb_html_document_t *document)
+{
+	ring_observer_t *obs = get_observer(&document->dom_document);
+
+	if (obs != NULL)
+	{
+		observer_free_names(obs);
+		lexbor_free(obs);
+		document->dom_document.user = NULL;
+	}
+}
+
+/* Dispatch via the fast-call pattern (loadfunc + push + call2 + fetch),
+ * as used by ring-webview for its bind/event callbacks. The function is
+ * located by a linear scan of the global functions map: the regular
+ * ring_vm_loadfunc2() only searches the current file's map (and current
+ * class methods), so handlers defined in the user's main script are not
+ * found when dispatching from inside library methods (e.g. HTML.init);
+ * the global map's hashtable may also be stale (generated before the
+ * main script was fully parsed), hence the linear scan. */
+
+static int observer_loadfunc_global(VM *pVM, const char *cStr)
+{
+	List *pGlobalMap = pVM->pRingState->pRingFunctionsMap;
+	List *pList2 = NULL;
+	FuncCall *pFuncCall;
+	unsigned int i;
+
+	for (i = 1; i <= ring_list_getsize(pGlobalMap); i++)
+	{
+		List *pEntry = ring_list_getlist(pGlobalMap, i);
+		const char *cEntryName = ring_list_getstring(pEntry, RING_FUNCMAP_NAME);
+
+		if (cEntryName != NULL && strlen(cEntryName) == strlen(cStr) && lexbor_str_data_ncasecmp((const lxb_char_t *)cEntryName, (const lxb_char_t *)cStr, strlen(cStr)) != 0)
+		{
+			pList2 = pEntry;
+			break;
+		}
+	}
+
+	if (pList2 == NULL)
+	{
+		return ring_vm_loadfunc2(pVM, cStr, RING_FALSE);
+	}
+
+	if (ring_list_getint(pList2, RING_FUNCMAP_PRIVATEFLAG) == 1)
+	{
+		return RING_FALSE;
+	}
+
+	pFuncCall = ring_vm_funccallnew(pVM);
+	if (pFuncCall == NULL)
+	{
+		return RING_TRUE;
+	}
+
+	pFuncCall->nType = RING_FUNCTYPE_SCRIPT;
+	pFuncCall->cName = cStr;
+	pFuncCall->nPC = ring_list_getint(pList2, RING_FUNCMAP_PC);
+	pFuncCall->nSP = pVM->nSP;
+	pFuncCall->pFunc = NULL;
+	pFuncCall->cFileName = pVM->cFileName;
+	pVM->cPrevFileName = pVM->cFileName;
+	pVM->cFileName = ring_list_getstring(pList2, RING_FUNCMAP_FILENAME);
+	pFuncCall->cNewFileName = pVM->cFileName;
+	pFuncCall->lMethod = 0;
+	pFuncCall->nLineNumber = RING_VM_IR_GETLINENUMBER;
+	pFuncCall->nListStart = pVM->nListStart;
+	pFuncCall->nNestedLists = ring_list_getsize(pVM->pNestedLists);
+	ring_vm_newnestedlists(pVM);
+	pFuncCall->nLoadAddressScope = pVM->nLoadAddressScope;
+	pVM->nLoadAddressScope = RING_VARSCOPE_NOTHING;
+
+	if (pVM->lInsideBraceFlag == 0)
+	{
+		ring_vm_funccalluseloadfuncp(pVM, pFuncCall, RING_FALSE);
+	}
+
+	return RING_TRUE;
+}
+
+static void observer_dispatch(ring_observer_t *obs, const char *func_name, lxb_dom_node_t *node,
+							  const lxb_char_t *str1, size_t str1_len,
+							  const lxb_char_t *str2, size_t str2_len,
+							  const lxb_char_t *str3, size_t str3_len,
+							  int str_count)
+{
+	VM *pVM;
+	RingState *pRingState;
+	List *managed;
+	int nSP;
+	int nFuncSP;
+	int nCalls;
+
+	if (obs == NULL || func_name == NULL || func_name[0] == '\0')
+	{
+		return;
+	}
+
+	/* v1: dispatch element nodes only (their tag/text accessors are safe);
+	 * text/comment nodes are still fully processed by the previous table. */
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		return;
+	}
+
+	pVM = (VM *)obs->pVM;
+	if (pVM == NULL)
+	{
+		return;
+	}
+
+	pRingState = pVM->pRingState;
+	if (pRingState->lRunFromSubThread)
+	{
+		return;
+	}
+
+	nSP = pVM->nSP;
+	nFuncSP = pVM->nFuncSP;
+	nCalls = RING_VM_FUNCCALLSCOUNT;
+
+	if (!observer_loadfunc_global(pVM, func_name))
+	{
+		pVM->nSP = nSP;
+		pVM->nFuncSP = nFuncSP;
+		return;
+	}
+
+	managed = ring_vm_api_newlist(pVM);
+	ring_list_addpointer_gc(pRingState, managed, node);
+	ring_list_addstring_gc(pRingState, managed, RING_HTML_NODE);
+	ring_list_addint_gc(pRingState, managed, RING_CPOINTERSTATUS_NOTASSIGNED);
+	ring_vm_api_retlist2(pVM, managed, RING_OUTPUT_RETLISTBYREF);
+
+	if (str_count > 0)
+	{
+		RING_VM_STACK_PUSHCVALUE2((const char *)(str1 != NULL ? str1 : (const lxb_char_t *)""), str1_len);
+	}
+	if (str_count > 1)
+	{
+		RING_VM_STACK_PUSHCVALUE2((const char *)(str2 != NULL ? str2 : (const lxb_char_t *)""), str2_len);
+	}
+	if (str_count > 2)
+	{
+		RING_VM_STACK_PUSHCVALUE2((const char *)(str3 != NULL ? str3 : (const lxb_char_t *)""), str3_len);
+	}
+
+	ring_vm_call2(pVM);
+
+	while (RING_VM_FUNCCALLSCOUNT > nCalls)
+	{
+		ring_vm_fetch(pVM);
+	}
+
+	pVM->nSP = nSP;
+	pVM->nFuncSP = nFuncSP;
+}
+static ring_observer_t *observer_of(lxb_dom_node_t *node)
+{
+	if (node == NULL || node->owner_document == NULL)
+	{
+		return NULL;
+	}
+
+	return get_observer(node->owner_document);
+}
+
+static lxb_status_t observer_inserted(lxb_dom_node_t *node)
+{
+	ring_observer_t *obs = observer_of(node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->inserted != NULL)
+	{
+		status = obs->prev_mutation->inserted(node);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		observer_dispatch(obs, obs->func_inserted, node, NULL, 0, NULL, 0, NULL, 0, 0);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_removed(lxb_dom_node_t *node, lxb_dom_node_t *old_parent)
+{
+	ring_observer_t *obs = observer_of(node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->removed != NULL)
+	{
+		status = obs->prev_mutation->removed(node, old_parent);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		observer_dispatch(obs, obs->func_removed, node, NULL, 0, NULL, 0, NULL, 0, 0);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_moved(lxb_dom_node_t *node, lxb_dom_node_t *old_parent)
+{
+	ring_observer_t *obs = observer_of(node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->moved != NULL)
+	{
+		status = obs->prev_mutation->moved(node, old_parent);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		observer_dispatch(obs, obs->func_moved, node, NULL, 0, NULL, 0, NULL, 0, 0);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_destroy(lxb_dom_node_t *node)
+{
+	ring_observer_t *obs = observer_of(node);
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->destroy != NULL)
+	{
+		return obs->prev_mutation->destroy(node);
+	}
+
+	return LXB_STATUS_OK;
+}
+
+static lxb_status_t observer_children_changed(lxb_dom_node_t *parent)
+{
+	ring_observer_t *obs = observer_of(parent);
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->children_changed != NULL)
+	{
+		return obs->prev_mutation->children_changed(parent);
+	}
+
+	return LXB_STATUS_OK;
+}
+
+static lxb_status_t observer_connected(lxb_dom_node_t *node)
+{
+	ring_observer_t *obs = observer_of(node);
+
+	if (obs != NULL && obs->prev_mutation != NULL && obs->prev_mutation->connected != NULL)
+	{
+		return obs->prev_mutation->connected(node);
+	}
+
+	return LXB_STATUS_OK;
+}
+
+static lxb_status_t observer_attr_dispatch(ring_observer_t *obs, lxb_dom_element_t *element,
+										   uintptr_t local_name, const lxb_char_t *old_value, size_t old_len,
+										   const lxb_char_t *value, size_t value_len)
+{
+	lxb_dom_attr_t *attr;
+	const lxb_char_t *name = (const lxb_char_t *)"";
+	size_t name_len = 0;
+
+	if (element == NULL)
+	{
+		return LXB_STATUS_OK;
+	}
+
+	attr = lxb_dom_element_attr_by_id(element, (lxb_dom_attr_id_t)local_name);
+	if (attr != NULL)
+	{
+		name = lxb_dom_attr_local_name(attr, &name_len);
+		if (name == NULL)
+		{
+			name = (const lxb_char_t *)"";
+			name_len = 0;
+		}
+	}
+
+	observer_dispatch(obs, obs->func_attr, &element->node, name, name_len, old_value, old_len, value, value_len, 3);
+
+	return LXB_STATUS_OK;
+}
+
+static lxb_status_t observer_attr_change(lxb_dom_element_t *element, uintptr_t local_name, const lxb_char_t *old_value, size_t old_len, const lxb_char_t *value, size_t value_len, lxb_ns_id_t ns)
+{
+	ring_observer_t *obs = observer_of(&element->node);
+	lxb_status_t status = LXB_STATUS_OK;
+	(void)ns;
+
+	if (obs != NULL && obs->prev_attr_mutation != NULL && obs->prev_attr_mutation->change != NULL)
+	{
+		status = obs->prev_attr_mutation->change(element, local_name, old_value, old_len, value, value_len, ns);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		status = observer_attr_dispatch(obs, element, local_name, old_value, old_len, value, value_len);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_attr_append(lxb_dom_element_t *element, uintptr_t local_name, const lxb_char_t *old_value, size_t old_len, const lxb_char_t *value, size_t value_len, lxb_ns_id_t ns)
+{
+	ring_observer_t *obs = observer_of(&element->node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_attr_mutation != NULL && obs->prev_attr_mutation->append != NULL)
+	{
+		status = obs->prev_attr_mutation->append(element, local_name, old_value, old_len, value, value_len, ns);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		status = observer_attr_dispatch(obs, element, local_name, old_value, old_len, value, value_len);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_attr_remove(lxb_dom_element_t *element, uintptr_t local_name, const lxb_char_t *old_value, size_t old_len, const lxb_char_t *value, size_t value_len, lxb_ns_id_t ns)
+{
+	ring_observer_t *obs = observer_of(&element->node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_attr_mutation != NULL && obs->prev_attr_mutation->remove != NULL)
+	{
+		status = obs->prev_attr_mutation->remove(element, local_name, old_value, old_len, value, value_len, ns);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		status = observer_attr_dispatch(obs, element, local_name, old_value, old_len, value, value_len);
+	}
+
+	return status;
+}
+
+static lxb_status_t observer_attr_replace(lxb_dom_element_t *element, uintptr_t local_name, const lxb_char_t *old_value, size_t old_len, const lxb_char_t *value, size_t value_len, lxb_ns_id_t ns)
+{
+	ring_observer_t *obs = observer_of(&element->node);
+	lxb_status_t status = LXB_STATUS_OK;
+
+	if (obs != NULL && obs->prev_attr_mutation != NULL && obs->prev_attr_mutation->replace != NULL)
+	{
+		status = obs->prev_attr_mutation->replace(element, local_name, old_value, old_len, value, value_len, ns);
+	}
+
+	if (obs != NULL && status == LXB_STATUS_OK)
+	{
+		status = observer_attr_dispatch(obs, element, local_name, old_value, old_len, value, value_len);
+	}
+
+	return status;
+}
+
+static const lxb_dom_document_mutation_cb_t ring_observer_mutation_table = {
+	.inserted = observer_inserted,
+	.removed = observer_removed,
+	.moved = observer_moved,
+	.destroy = observer_destroy,
+	.children_changed = observer_children_changed,
+	.connected = observer_connected
+};
+
+static const lxb_dom_document_attr_mutation_cb_t ring_observer_attr_mutation_table = {
+	.change = observer_attr_change,
+	.append = observer_attr_append,
+	.remove = observer_attr_remove,
+	.replace = observer_attr_replace
+};
+
+static bool install_observer(lxb_html_document_t *document, void *pVM, const char *names[4])
+{
+	ring_observer_t *obs = get_observer(&document->dom_document);
+
+	if (obs == NULL)
+	{
+		obs = (ring_observer_t *)lexbor_calloc(1, sizeof(ring_observer_t));
+		if (obs == NULL)
+		{
+			return false;
+		}
+		obs->magic = RING_OBSERVER_MAGIC;
+		document->dom_document.user = obs;
+	}
+
+	obs->pVM = pVM;
+	observer_free_names(obs);
+	obs->func_inserted = observer_strdup(names[0]);
+	obs->func_removed = observer_strdup(names[1]);
+	obs->func_moved = observer_strdup(names[2]);
+	obs->func_attr = observer_strdup(names[3]);
+
+	if (document->dom_document.mutation != &ring_observer_mutation_table)
+	{
+		obs->prev_mutation = document->dom_document.mutation;
+	}
+	if (document->dom_document.attr_mutation != &ring_observer_attr_mutation_table)
+	{
+		obs->prev_attr_mutation = document->dom_document.attr_mutation;
+	}
+
+	document->dom_document.mutation = &ring_observer_mutation_table;
+	document->dom_document.attr_mutation = &ring_observer_attr_mutation_table;
+
+	return true;
+}
+
+static void observer_reinstall_if_present(lxb_html_document_t *document)
+{
+	ring_observer_t *obs = get_observer(&document->dom_document);
+
+	if (obs == NULL)
+	{
+		return;
+	}
+
+	if (document->dom_document.mutation != &ring_observer_mutation_table)
+	{
+		obs->prev_mutation = document->dom_document.mutation;
+	}
+	if (document->dom_document.attr_mutation != &ring_observer_attr_mutation_table)
+	{
+		obs->prev_attr_mutation = document->dom_document.attr_mutation;
+	}
+
+	document->dom_document.mutation = &ring_observer_mutation_table;
+	document->dom_document.attr_mutation = &ring_observer_attr_mutation_table;
+}
+
+static void remove_observer(lxb_html_document_t *document)
+{
+	ring_observer_t *obs = get_observer(&document->dom_document);
+
+	if (obs == NULL)
+	{
+		return;
+	}
+
+	if (document->dom_document.mutation == &ring_observer_mutation_table)
+	{
+		document->dom_document.mutation = obs->prev_mutation;
+	}
+	if (document->dom_document.attr_mutation == &ring_observer_attr_mutation_table)
+	{
+		document->dom_document.attr_mutation = obs->prev_attr_mutation;
+	}
+
+	document->dom_document.user = NULL;
+	observer_free_names(obs);
+	lexbor_free(obs);
+}
+
+static bool read_observer_names(void *pPointer, int nPara, const char *names[4])
+{
+	List *pList;
+	int i;
+
+	names[0] = "";
+	names[1] = "";
+	names[2] = "";
+	names[3] = "";
+
+	if (!RING_API_ISLIST(nPara))
+	{
+		/* NULL (or absent) means: no observer */
+		return false;
+	}
+
+	pList = RING_API_GETLIST(nPara);
+
+	for (i = 0; i < 4; i++)
+	{
+		if (ring_list_getsize(pList) > i)
+		{
+			names[i] = (const char *)ring_list_getstring(pList, i + 1);
+		}
+	}
+
+	return true;
+}
+
+RING_FUNC(ring_html_doc_observe)
+{
+	if (RING_API_PARACOUNT != 5 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2) || !RING_API_ISSTRING(3) ||
+		!RING_API_ISSTRING(4) || !RING_API_ISSTRING(5))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+	const char *names[4];
+
+	names[0] = RING_API_GETSTRING(2);
+	names[1] = RING_API_GETSTRING(3);
+	names[2] = RING_API_GETSTRING(4);
+	names[3] = RING_API_GETSTRING(5);
+
+	if (document == NULL || !install_observer(document, (void *)pPointer, names))
+	{
+		RING_API_ERROR("Failed to enable mutation observer.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_doc_disable_observer)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+
+	if (document == NULL)
+	{
+		RING_API_ERROR("Invalid document pointer.");
+		return;
+	}
+
+	remove_observer(document);
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_doc_observer_enabled)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+
+	RING_API_RETNUMBER(document != NULL && get_observer(&document->dom_document) != NULL);
+}
+
 RING_LIBINIT
 {
 	RING_API_REGISTER("html_parse", ring_html_parse);
@@ -2738,4 +3399,8 @@ RING_LIBINIT
 	RING_API_REGISTER("url_search_params_sort", ring_url_search_params_sort);
 	RING_API_REGISTER("url_search_params_entries", ring_url_search_params_entries);
 	RING_API_REGISTER("url_search_params_serialize", ring_url_search_params_serialize);
+
+	RING_API_REGISTER("html_doc_observe", ring_html_doc_observe);
+	RING_API_REGISTER("html_doc_disable_observer", ring_html_doc_disable_observer);
+	RING_API_REGISTER("html_doc_observer_enabled", ring_html_doc_observer_enabled);
 }

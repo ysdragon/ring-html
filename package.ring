@@ -45,6 +45,7 @@ aPackageInfo = [
 		"examples/10_dom_helpers.ring",
 		"examples/11_parsing_power.ring",
 		"examples/12_styles_and_url.ring",
+		"examples/13_mutation_observer.ring",
 		"img/logo.png"
 	],
 	:ringfolderfiles = 	[

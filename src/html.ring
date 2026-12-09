@@ -32,15 +32,20 @@ class HTML
 					nStyles = 1
 				ok
 			ok
+			aObserver = NULL
+			if not isNull(params[:mutations])
+				oMutations = params[:mutations]
+				aObserver = [oMutations.cInserted, oMutations.cRemoved, oMutations.cMoved, oMutations.cAttrChanged]
+			ok
 			if not isNull(params[:bytes])
 				cEncoding = html_detect_encoding(params[:bytes])
-				pDoc = html_parse_bytes(params[:bytes], nScripting, nStyles)
+				pDoc = html_parse_bytes(params[:bytes], nScripting, nStyles, aObserver)
 			ok
 			if isNull(pDoc) and not isNull(params[:html])
-				pDoc = html_parse(params[:html], nScripting, nStyles)
+				pDoc = html_parse(params[:html], nScripting, nStyles, aObserver)
 			ok
 		else
-			pDoc = html_parse(params, nScripting, nStyles)
+			pDoc = html_parse(params, nScripting, nStyles, NULL)
 		ok
 		if isNull(pDoc)
 			raise("Failed to parse HTML document.")
@@ -65,6 +70,19 @@ class HTML
 	# Whether the CSS style engine has been enabled for this document
 	func stylesEnabled
 		return html_doc_styles_enabled(pDoc)
+
+	# Attach a MutationObserver to this document (events for mutations
+	# from now on; use :mutations at construction to also catch parse-time events)
+	func enableObserver observer
+		return html_doc_observe(pDoc, observer.cInserted, observer.cRemoved, observer.cMoved, observer.cAttrChanged)
+
+	# Detach the current MutationObserver from this document
+	func disableObserver
+		return html_doc_disable_observer(pDoc)
+
+	# Whether a MutationObserver is attached to this document
+	func observerEnabled
+		return html_doc_observer_enabled(pDoc)
 
 	# Find all elements matching a CSS selector
 	# Returns: list of HTMLNode objects
@@ -698,7 +716,12 @@ class HTMLParser
 				ok
 			ok
 		ok
-		pParser = html_parser_create(nScripting, nStyles)
+		aObserver = NULL
+		if islist(params) and not isNull(params[:mutations])
+			oMutations = params[:mutations]
+			aObserver = [oMutations.cInserted, oMutations.cRemoved, oMutations.cMoved, oMutations.cAttrChanged]
+		ok
+		pParser = html_parser_create(nScripting, nStyles, aObserver)
 		if isNull(pParser)
 			raise("Failed to create HTML parser.")
 		ok
@@ -713,3 +736,55 @@ class HTMLParser
 		oDoc.pDoc = html_parser_finish(pParser)
 		oDoc.nScripting = nScripting
 		return oDoc
+
+class MutationObserver
+	# Observes DOM mutations on a document and dispatches them to named
+	# global Ring functions. Attach at parse time via
+	#   new HTML([ :html = ..., :mutations = observer ])
+	# or afterwards via doc.enableObserver(observer).
+	#
+	# Handler signatures (global functions):
+	#   inserted(node)                          a node was inserted
+	#   removed(node)                           a node was removed
+	#   moved(node)                             a node was moved within the tree
+	#   attrChanged(node, name, oldValue, newValue)
+	#
+	# Notes: one observer per document. Dispatch happens on the thread/VM
+	# that performs the mutation; on Ring subthread VMs (ringthreads
+	# workers) callbacks are suppressed but mutations still apply.
+	cInserted = ""
+	cRemoved = ""
+	cMoved = ""
+	cAttrChanged = ""
+
+	func init params
+		if islist(params)
+			if not isNull(params[:inserted])
+				cInserted = params[:inserted]
+			ok
+			if not isNull(params[:removed])
+				cRemoved = params[:removed]
+			ok
+			if not isNull(params[:moved])
+				cMoved = params[:moved]
+			ok
+			if not isNull(params[:attrChanged])
+				cAttrChanged = params[:attrChanged]
+			ok
+		ok
+
+	# Set the global function called when a node is inserted
+	func inserted funcName
+		cInserted = funcName
+
+	# Set the global function called when a node is removed
+	func removed funcName
+		cRemoved = funcName
+
+	# Set the global function called when a node is moved
+	func moved funcName
+		cMoved = funcName
+
+	# Set the global function called when an attribute changes
+	func attrChanged funcName
+		cAttrChanged = funcName

@@ -97,6 +97,10 @@ The main document parser class.
 | `new HTML(html)` | Parse HTML string and create document |
 | `new HTML([:html = html, :scripting = bool])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
 | `new HTML([:styles = true])` | Parse with the CSS style engine enabled, so `<style>` rules cascade into `node.style()` (combine with `:html` or `:bytes`) |
+| `new HTML([:mutations = observer])` | Attach a `MutationObserver` before parsing, so parse-time mutations also fire events |
+| `enableObserver(observer)` | Attach a `MutationObserver` to an already-parsed document |
+| `disableObserver()` | Detach the current observer |
+| `observerEnabled()` | Whether an observer is attached → `bool` |
 | `enableStyles()` | Enable the CSS style engine on an already-parsed document (powers style accessors/mutators; stylesheet rules themselves apply when enabled at parse time via `:styles`) |
 | `stylesEnabled()` | Whether the CSS style engine is enabled for this document → `bool` |
 | `new HTML([:bytes = rawBytes])` | Parse raw bytes, auto-detecting the encoding (BOM / `<meta charset>` prescan) and decoding to UTF-8 |
@@ -193,6 +197,32 @@ automatically otherwise.
 | `remove()` | Remove this node from DOM |
 | `setInnerText(text)` | Set text content, replacing all children |
 | `setInnerHTML(html)` | Set inner HTML, replacing all children |
+
+### MutationObserver Class
+
+Observes DOM mutations and dispatches them to named global Ring functions.
+Handlers receive the affected node as a node pointer — wrap it with
+`new HTMLNode(node)` to use the node API. Only element nodes are dispatched.
+
+| Method | Description |
+|--------|-------------|
+| `new MutationObserver([:inserted = f, :removed = f, :moved = f, :attrChanged = f])` | Create an observer from handler names |
+| `inserted(funcName)` | Handler called when a node is inserted → `f(node)` |
+| `removed(funcName)` | Handler called when a node is removed → `f(node)` |
+| `moved(funcName)` | Handler called when a node is moved → `f(node)` |
+| `attrChanged(funcName)` | Handler called on attribute changes → `f(node, name, oldValue, newValue)` |
+
+```ring
+obs = new MutationObserver([:inserted = "onInserted"])
+doc = new HTML([:html = html, :mutations = obs])
+
+func onInserted node
+	? "inserted: " + new HTMLNode(node).tag()
+```
+
+Notes: one observer per document. Events fire during parsing (when attached
+via `:mutations`) and for later mutations. In Ring subthread VMs
+(`ringthreads` workers) callbacks are suppressed — mutations still apply.
 
 ### HTMLParser Class
 
