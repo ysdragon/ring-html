@@ -589,7 +589,7 @@ class HTMLNode
 		return html_node_inner_html(pNode)
 
 	# Serialize this node (and its subtree) with the extended serializer
-	# options is a hash-list; all keys are optional booleans unless noted:
+	# options is a hash-list; all keys are optional true/false flags unless noted:
 	#   :pretty            indentation and newlines
 	#   :indent            indent string for pretty-printing (default: two spaces)
 	#   :skipWhitespace    skip whitespace-only text nodes

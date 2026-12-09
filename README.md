@@ -95,17 +95,17 @@ The main document parser class.
 | Method | Description |
 |--------|-------------|
 | `new HTML(html)` | Parse HTML string and create document |
-| `new HTML([:html = html, :scripting = bool])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
+| `new HTML([:html = html, :scripting = true/false])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
 | `new HTML([:styles = true])` | Parse with the CSS style engine enabled, so `<style>` rules cascade into `node.style()` (combine with `:html` or `:bytes`) |
 | `new HTML([:mutations = observer])` | Attach a `MutationObserver` before parsing, so parse-time mutations also fire events |
 | `enableObserver(observer)` | Attach a `MutationObserver` to an already-parsed document |
 | `disableObserver()` | Detach the current observer |
-| `observerEnabled()` | Whether an observer is attached → `bool` |
+| `observerEnabled()` | Whether an observer is attached → `1` (true) or `0` (false) |
 | `enableStyles()` | Enable the CSS style engine on an already-parsed document (powers style accessors/mutators; stylesheet rules themselves apply when enabled at parse time via `:styles`) |
-| `stylesEnabled()` | Whether the CSS style engine is enabled for this document → `bool` |
+| `stylesEnabled()` | Whether the CSS style engine is enabled for this document → `1` (true) or `0` (false) |
 | `new HTML([:bytes = rawBytes])` | Parse raw bytes, auto-detecting the encoding (BOM / `<meta charset>` prescan) and decoding to UTF-8 |
 | `encoding()` | Get the detected encoding name (e.g. `"windows-1251"`, `"utf-8"`) |
-| `scripting()` | Get whether scripting was enabled for this document → `bool` |
+| `scripting()` | Get whether scripting was enabled for this document → `1` (true) or `0` (false) |
 | `find(selector)` | Find all elements matching CSS selector → `[HTMLNode, ...]` |
 | `findAttr(selector, attrName)` | Find all elements matching CSS selector and return attribute values → `[string, ...]` |
 | `getElementById(id)` | Get the first element with the given id → `HTMLNode` or `NULL` |
@@ -158,7 +158,7 @@ automatically otherwise.
 | Method | Description |
 |--------|-------------|
 | `attr(name)` | Get attribute value |
-| `has_attr(name)` | Check if attribute exists → `bool` |
+| `has_attr(name)` | Check if attribute exists → `1` (true) or `0` (false) |
 | `attributes()` | Get all attributes → `[[name, value], ...]` |
 | `setAttribute(name, value)` | Set or update attribute |
 | `removeAttribute(name)` | Remove an attribute |
@@ -172,9 +172,9 @@ automatically otherwise.
 | `getElementById(id)` | Get the first descendant with the given id → `HTMLNode` or `NULL` |
 | `getElementsByTagName(tagName)` | Get all descendants with the given tag name → `[HTMLNode, ...]` |
 | `getElementsByClassName(className)` | Get all descendants with the given class name → `[HTMLNode, ...]` |
-| `matches(selector)` | Check whether this node matches the CSS selector → `bool` |
+| `matches(selector)` | Check whether this node matches the CSS selector → `1` (true) or `0` (false) |
 | `closest(selector)` | Get the nearest ancestor (including self) matching the selector → `HTMLNode` or `NULL` |
-| `contains(other)` | Check whether `other` is this node or one of its descendants → `bool` |
+| `contains(other)` | Check whether `other` is this node or one of its descendants → `1` (true) or `0` (false) |
 | `parent()` | Get parent node |
 | `children()` | Get all child nodes → `[HTMLNode, ...]` |
 | `childNodes()` | Get all child nodes, including text and comment nodes |
@@ -230,7 +230,7 @@ Chunked (streaming) parser for feeding HTML incrementally:
 
 | Method | Description |
 |--------|-------------|
-| `new HTMLParser([:scripting = bool])` | Create a streaming parser |
+| `new HTMLParser([:scripting = true/false])` | Create a streaming parser |
 | `feed(chunk)` | Feed one chunk of HTML |
 | `finish()` | Finish parsing → `HTML` document |
 
@@ -267,7 +267,7 @@ WHATWG-compliant URL parsing and resolution:
 | `new URLSearchParams(query)` | Parse a query string (leading `?` optional) |
 | `getParam(name)` | First value for `name`, or `NULL` (`get` is a Ring keyword) |
 | `getAll(name)` | All values for `name` → `[string, ...]` |
-| `has(name)` | Whether `name` exists → `bool` |
+| `has(name)` | Whether `name` exists → `1` (true) or `0` (false) |
 | `append(name, value)` | Append a pair (duplicates kept) |
 | `set(name, value)` | Set a pair, replacing existing entries |
 | `delete(name)` | Delete all pairs with `name` |
