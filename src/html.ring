@@ -1,6 +1,7 @@
 # RingHTML - HTML5 Parser with CSS Selectors
 # A high-performance HTML5 parser built on the Lexbor C library
 
+# The HTML document: parse HTML (string or hash-list of options) and query/manipulate it.
 class HTML
 	# Document pointer to the parsed HTML
 	pDoc
@@ -222,6 +223,7 @@ class HTML
 		ok
 		return NULL
 
+# A DOM node: navigation, content extraction, attributes, CSS styles and manipulation.
 class HTMLNode
 	# Pointer to the DOM node
 	pNode
@@ -684,6 +686,7 @@ class HTMLNode
 		ok
 		html_node_style_parse(pNode, cssText)
 
+# Chunked (streaming) parser: feed HTML in pieces, then call finish().
 class HTMLParser
 	# Chunked (streaming) HTML parser: feed chunks as they arrive,
 	# then call finish() to get the completed HTML document.
@@ -696,6 +699,7 @@ class HTMLParser
 	nScripting = 0
 	nStyles = 0
 
+	# Create a streaming parser: new HTMLParser([:scripting = true/false, :styles = true, :mutations = observer])
 	func init params
 		nScripting = 0
 		nStyles = 0
@@ -737,6 +741,7 @@ class HTMLParser
 		oDoc.nScripting = nScripting
 		return oDoc
 
+# Observes DOM mutations and dispatches them to named global Ring functions.
 class MutationObserver
 	# Observes DOM mutations on a document and dispatches them to named
 	# global Ring functions. Attach at parse time via
@@ -757,6 +762,7 @@ class MutationObserver
 	cMoved = ""
 	cAttrChanged = ""
 
+	# Create an observer from handler names: new MutationObserver([:inserted = f, :removed = f, :moved = f, :attrChanged = f])
 	func init params
 		if islist(params)
 			if not isNull(params[:inserted])

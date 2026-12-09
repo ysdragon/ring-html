@@ -46,6 +46,13 @@ aPackageInfo = [
 		"examples/11_parsing_power.ring",
 		"examples/12_styles_and_url.ring",
 		"examples/13_mutation_observer.ring",
+		"docs/docproject.ring",
+		"docs/src/index.md",
+		"docs/src/getting-started.md",
+		"docs/src/guide.md",
+		"docs/src/examples.md",
+		"docs/src/reference.md",
+		"docs/src/development.md",
 		"img/logo.png"
 	],
 	:ringfolderfiles = 	[

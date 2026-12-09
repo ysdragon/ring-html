@@ -1,3 +1,7 @@
 build/
 .clangd
 tests/
+
+# Built documentation site and ringdoc cache (CI builds the site)
+docs/site/
+docs/.ringdoc-cache/
