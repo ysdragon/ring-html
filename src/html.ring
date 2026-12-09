@@ -8,6 +8,7 @@ class HTML
 	# Detected encoding name and scripting flag used for this document
 	cEncoding = "utf-8"
 	nScripting = 0
+	nStyles = 0
 
 	# Parse an HTML string and create a document object
 	# Accepts either an HTML string, or a hash-list of options:
@@ -15,8 +16,10 @@ class HTML
 	#   new HTML([ :html = htmlString ])
 	#   new HTML([ :bytes = rawBytes ])              (encoding auto-detected)
 	#   new HTML([ :scripting = true ])              (with :html or :bytes)
+	#   new HTML([ :styles = true ])                 (CSS style engine during parse)
 	func init params
 		nScripting = 0
+		nStyles = 0
 		cEncoding = "utf-8"
 		if islist(params)
 			if not isNull(params[:scripting])
@@ -24,15 +27,20 @@ class HTML
 					nScripting = 1
 				ok
 			ok
+			if not isNull(params[:styles])
+				if params[:styles]
+					nStyles = 1
+				ok
+			ok
 			if not isNull(params[:bytes])
 				cEncoding = html_detect_encoding(params[:bytes])
-				pDoc = html_parse_bytes(params[:bytes], nScripting)
+				pDoc = html_parse_bytes(params[:bytes], nScripting, nStyles)
 			ok
 			if isNull(pDoc) and not isNull(params[:html])
-				pDoc = html_parse(params[:html], nScripting)
+				pDoc = html_parse(params[:html], nScripting, nStyles)
 			ok
 		else
-			pDoc = html_parse(params, nScripting)
+			pDoc = html_parse(params, nScripting, nStyles)
 		ok
 		if isNull(pDoc)
 			raise("Failed to parse HTML document.")
@@ -45,6 +53,18 @@ class HTML
 	# Whether the parser ran with scripting enabled (affects <noscript> handling)
 	func scripting
 		return nScripting
+
+	# Enable the CSS style engine for this document. Note: stylesheet rules
+	# from <style> elements are applied during parsing, so for full cascade
+	# support pass :styles = true to the constructor; enabling styles on an
+	# already-parsed document still powers the style accessors/mutators and
+	# elements inserted afterwards.
+	func enableStyles
+		return html_doc_enable_styles(pDoc)
+
+	# Whether the CSS style engine has been enabled for this document
+	func stylesEnabled
+		return html_doc_styles_enabled(pDoc)
 
 	# Find all elements matching a CSS selector
 	# Returns: list of HTMLNode objects
@@ -608,6 +628,44 @@ class HTMLNode
 	func prettyHTML
 		return serializeExt([:pretty = true])
 
+	# Get the cascaded value of a CSS property for this element
+	# (from <style> rules and the style attribute; styles are enabled automatically)
+	# Returns: string value or NULL if the property is not set
+	func style name
+		if isNull(pNode)
+			return NULL
+		ok
+		return html_node_style_by_name(pNode, name)
+
+	# Set a CSS property on this element (setting "" removes it)
+	func setStyle name, value
+		if isNull(pNode)
+			raise("Cannot set style: invalid node")
+		ok
+		html_node_style_set(pNode, name, value)
+
+	# Remove a CSS property from this element
+	func removeStyle name
+		if isNull(pNode)
+			raise("Cannot remove style: invalid node")
+		ok
+		html_node_style_remove(pNode, name)
+
+	# Get all CSS declarations applying to this element as text
+	# (e.g. "color: red; font-weight: bold;")
+	func styleText
+		if isNull(pNode)
+			return NULL
+		ok
+		return html_node_style_serialize(pNode)
+
+	# Parse and apply CSS declarations ("color: red; width: 10px;") to this element
+	func setStyleText cssText
+		if isNull(pNode)
+			raise("Cannot set style text: invalid node")
+		ok
+		html_node_style_parse(pNode, cssText)
+
 class HTMLParser
 	# Chunked (streaming) HTML parser: feed chunks as they arrive,
 	# then call finish() to get the completed HTML document.
@@ -618,9 +676,11 @@ class HTMLParser
 	#   doc = parser.finish()
 	pParser
 	nScripting = 0
+	nStyles = 0
 
 	func init params
 		nScripting = 0
+		nStyles = 0
 		if isnumber(params)
 			if params
 				nScripting = 1
@@ -632,8 +692,13 @@ class HTMLParser
 					nScripting = 1
 				ok
 			ok
+			if not isNull(params[:styles])
+				if params[:styles]
+					nStyles = 1
+				ok
+			ok
 		ok
-		pParser = html_parser_create(nScripting)
+		pParser = html_parser_create(nScripting, nStyles)
 		if isNull(pParser)
 			raise("Failed to create HTML parser.")
 		ok

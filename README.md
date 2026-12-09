@@ -96,6 +96,9 @@ The main document parser class.
 |--------|-------------|
 | `new HTML(html)` | Parse HTML string and create document |
 | `new HTML([:html = html, :scripting = bool])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
+| `new HTML([:styles = true])` | Parse with the CSS style engine enabled, so `<style>` rules cascade into `node.style()` (combine with `:html` or `:bytes`) |
+| `enableStyles()` | Enable the CSS style engine on an already-parsed document (powers style accessors/mutators; stylesheet rules themselves apply when enabled at parse time via `:styles`) |
+| `stylesEnabled()` | Whether the CSS style engine is enabled for this document → `bool` |
 | `new HTML([:bytes = rawBytes])` | Parse raw bytes, auto-detecting the encoding (BOM / `<meta charset>` prescan) and decoding to UTF-8 |
 | `encoding()` | Get the detected encoding name (e.g. `"windows-1251"`, `"utf-8"`) |
 | `scripting()` | Get whether scripting was enabled for this document → `bool` |
@@ -131,6 +134,20 @@ Represents a DOM node with full navigation and manipulation capabilities.
 | `tag()` | Get tag name (e.g., `"div"`, `"p"`) |
 | `serializeExt(options)` | Extended serialization with options hash (`:pretty`, `:indent`, `:skipComments`, `:skipWhitespace`, `:replaceNewline`, `:raw`, `:withoutClosing`, `:withNamespace`, `:fullDoctype`, `:childrenOnly`) |
 | `prettyHTML()` | Pretty-printed serialization of this node |
+
+#### CSS Style
+
+| Method | Description |
+|--------|-------------|
+| `style(name)` | Get the cascaded value of a CSS property (from `<style>` rules and the `style` attribute) → `string` or `NULL` |
+| `setStyle(name, value)` | Set a CSS property (setting `""` removes it) |
+| `removeStyle(name)` | Remove all declarations for a CSS property from this element |
+| `styleText()` | Get all CSS declarations applying to this element as text |
+| `setStyleText(cssText)` | Parse and apply CSS declarations (e.g. `"color: red; width: 10px;"`) |
+
+Styles cascade from `<style>` elements only when the document was parsed with
+`:styles = true` (see `HTML`); the style accessors enable the style engine
+automatically otherwise.
 
 #### Attributes
 
@@ -193,6 +210,41 @@ parser.feed("<html><body><h")
 parser.feed("1>Split tag</h1></body></html>")
 doc = parser.finish()
 ```
+
+### URL Class
+
+WHATWG-compliant URL parsing and resolution:
+
+| Method | Description |
+|--------|-------------|
+| `new URL(string)` | Parse an absolute URL |
+| `new URL([:url = ref, :base = base])` | Resolve `ref` against a base URL |
+| `href()` / `toString()` | Full serialized URL |
+| `scheme()` / `protocol()` | Scheme without / with trailing colon |
+| `username()` / `password()` | Credentials |
+| `hostname()` / `host()` / `port()` | Host name, `host[:port]`, port (`NULL` if none) |
+| `pathname()` | The path |
+| `search()` | Query including `?`, or `""` |
+| `hash()` | Fragment including `#`, or `""` |
+| `origin()` | `scheme://host[:port]`, or `"null"` |
+| `searchParams()` | Query parameters as `URLSearchParams` |
+| `resolve(reference)` | Resolve a relative reference against this URL → `URL` |
+
+### URLSearchParams Class
+
+| Method | Description |
+|--------|-------------|
+| `new URLSearchParams(query)` | Parse a query string (leading `?` optional) |
+| `getParam(name)` | First value for `name`, or `NULL` (`get` is a Ring keyword) |
+| `getAll(name)` | All values for `name` → `[string, ...]` |
+| `has(name)` | Whether `name` exists → `bool` |
+| `append(name, value)` | Append a pair (duplicates kept) |
+| `set(name, value)` | Set a pair, replacing existing entries |
+| `delete(name)` | Delete all pairs with `name` |
+| `sort()` | Sort pairs by name |
+| `entries()` | All `[name, value]` pairs in order |
+| `keys()` / `values()` | All names / values in order |
+| `toString()` | Serialize to a query string |
 
 ## 🛠️ Development
 

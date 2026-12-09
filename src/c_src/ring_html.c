@@ -5,10 +5,14 @@
 #include <lexbor/css/css.h>
 #include <lexbor/selectors/selectors.h>
 #include <lexbor/encoding/encoding.h>
+#include <lexbor/style/style.h>
+#include <lexbor/url/url.h>
 
 #define RING_HTML_DOC "HTML_DOC"
 #define RING_HTML_NODE "HTML_NODE"
 #define RING_HTML_PARSER "HTML_PARSER"
+#define RING_URL "URL"
+#define RING_URL_SEARCH_PARAMS "URL_SEARCH_PARAMS"
 
 void free_html_doc(void *pState, void *pDoc)
 {
@@ -18,7 +22,7 @@ void free_html_doc(void *pState, void *pDoc)
 	}
 }
 
-static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length, bool scripting)
+static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length, bool scripting, bool styles)
 {
 	lxb_html_parser_t *parser = lxb_html_parser_create();
 	if (parser == NULL)
@@ -34,7 +38,42 @@ static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length
 
 	lxb_html_parser_scripting_set(parser, scripting);
 
-	lxb_html_document_t *document = lxb_html_parse(parser, data, length);
+	lxb_html_document_t *document;
+
+	if (styles)
+	{
+		document = lxb_html_parse_chunk_begin(parser);
+		if (document == NULL)
+		{
+			lxb_html_parser_destroy(parser);
+			return NULL;
+		}
+
+		if (lxb_style_init(document) != LXB_STATUS_OK)
+		{
+			lxb_html_parse_chunk_end(parser);
+			lxb_html_document_destroy(document);
+			lxb_html_parser_destroy(parser);
+			return NULL;
+		}
+
+		lxb_status_t status = lxb_html_parse_chunk_process(parser, data, length);
+		if (status == LXB_STATUS_OK)
+		{
+			status = lxb_html_parse_chunk_end(parser);
+		}
+
+		if (status != LXB_STATUS_OK)
+		{
+			lxb_html_document_destroy(document);
+			lxb_html_parser_destroy(parser);
+			return NULL;
+		}
+	}
+	else
+	{
+		document = lxb_html_parse(parser, data, length);
+	}
 
 	lxb_html_parser_destroy(parser);
 
@@ -43,7 +82,8 @@ static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length
 
 RING_FUNC(ring_html_parse)
 {
-	if ((RING_API_PARACOUNT != 1 && RING_API_PARACOUNT != 2) || !RING_API_ISSTRING(1))
+	int paracount = RING_API_PARACOUNT;
+	if ((paracount != 1 && paracount != 2 && paracount != 3) || !RING_API_ISSTRING(1))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
@@ -51,7 +91,8 @@ RING_FUNC(ring_html_parse)
 	const lxb_char_t *html = (const lxb_char_t *)RING_API_GETSTRING(1);
 	size_t html_len = (size_t)RING_API_GETSTRINGSIZE(1);
 	bool scripting = false;
-	if (RING_API_PARACOUNT == 2)
+	bool styles = false;
+	if (paracount >= 2)
 	{
 		if (!RING_API_ISNUMBER(2))
 		{
@@ -60,8 +101,17 @@ RING_FUNC(ring_html_parse)
 		}
 		scripting = (RING_API_GETNUMBER(2) != 0);
 	}
+	if (paracount == 3)
+	{
+		if (!RING_API_ISNUMBER(3))
+		{
+			RING_API_ERROR(RING_API_BADPARATYPE);
+			return;
+		}
+		styles = (RING_API_GETNUMBER(3) != 0);
+	}
 
-	lxb_html_document_t *document = parse_document(html, html_len, scripting);
+	lxb_html_document_t *document = parse_document(html, html_len, scripting, styles);
 	if (document == NULL)
 	{
 		RING_API_ERROR("Failed to parse HTML.");
@@ -220,7 +270,8 @@ RING_FUNC(ring_html_detect_encoding)
 
 RING_FUNC(ring_html_parse_bytes)
 {
-	if (RING_API_PARACOUNT != 2 || !RING_API_ISSTRING(1) || !RING_API_ISNUMBER(2))
+	int paracount = RING_API_PARACOUNT;
+	if ((paracount != 2 && paracount != 3) || !RING_API_ISSTRING(1) || !RING_API_ISNUMBER(2))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
@@ -228,6 +279,16 @@ RING_FUNC(ring_html_parse_bytes)
 	const lxb_char_t *data = (const lxb_char_t *)RING_API_GETSTRING(1);
 	size_t data_len = (size_t)RING_API_GETSTRINGSIZE(1);
 	bool scripting = (RING_API_GETNUMBER(2) != 0);
+	bool styles = false;
+	if (paracount == 3)
+	{
+		if (!RING_API_ISNUMBER(3))
+		{
+			RING_API_ERROR(RING_API_BADPARATYPE);
+			return;
+		}
+		styles = (RING_API_GETNUMBER(3) != 0);
+	}
 
 	const lxb_encoding_data_t *enc_data = detect_encoding_data(data, data_len);
 	lxb_html_document_t *document = NULL;
@@ -235,7 +296,7 @@ RING_FUNC(ring_html_parse_bytes)
 	if (enc_data == NULL || enc_data->encoding == LXB_ENCODING_UTF_8)
 	{
 		lxb_encoding_utf_8_skip_bom(&data, &data_len);
-		document = parse_document(data, data_len, scripting);
+		document = parse_document(data, data_len, scripting, styles);
 	}
 	else
 	{
@@ -259,7 +320,7 @@ RING_FUNC(ring_html_parse_bytes)
 			return;
 		}
 
-		document = parse_document(decoded, decoded_len, scripting);
+		document = parse_document(decoded, decoded_len, scripting, styles);
 		lexbor_free(decoded);
 	}
 
@@ -1543,12 +1604,23 @@ void free_html_parser(void *pState, void *pWrapped)
 
 RING_FUNC(ring_html_parser_create)
 {
-	if (RING_API_PARACOUNT != 1 || !RING_API_ISNUMBER(1))
+	int paracount = RING_API_PARACOUNT;
+	if ((paracount != 1 && paracount != 2) || !RING_API_ISNUMBER(1))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
 	}
 	bool scripting = (RING_API_GETNUMBER(1) != 0);
+	bool styles = false;
+	if (paracount == 2)
+	{
+		if (!RING_API_ISNUMBER(2))
+		{
+			RING_API_ERROR(RING_API_BADPARATYPE);
+			return;
+		}
+		styles = (RING_API_GETNUMBER(2) != 0);
+	}
 
 	ring_html_parser_t *wrapped = (ring_html_parser_t *)lexbor_calloc(1, sizeof(ring_html_parser_t));
 	if (wrapped == NULL)
@@ -1572,6 +1644,13 @@ RING_FUNC(ring_html_parser_create)
 	{
 		free_html_parser(RING_API_STATE, wrapped);
 		RING_API_ERROR("Failed to begin HTML parsing.");
+		return;
+	}
+
+	if (styles && lxb_style_init(wrapped->doc) != LXB_STATUS_OK)
+	{
+		free_html_parser(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to enable styles.");
 		return;
 	}
 
@@ -1639,6 +1718,938 @@ RING_FUNC(ring_html_parser_finish)
 	RING_API_RETMANAGEDCPOINTER(document, RING_HTML_DOC, free_html_doc);
 }
 
+static bool ensure_styles(lxb_html_document_t *document)
+{
+	if (document == NULL)
+	{
+		return false;
+	}
+
+	if (document->dom_document.css == NULL)
+	{
+		if (lxb_style_init(document) != LXB_STATUS_OK)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+RING_FUNC(ring_html_doc_enable_styles)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_doc_styles_enabled)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+
+	RING_API_RETNUMBER(document != NULL && document->dom_document.css != NULL);
+}
+
+typedef struct
+{
+	lexbor_str_t *str;
+	size_t capacity;
+}
+str_append_ctx_t;
+
+static lxb_status_t str_append_callback(const lxb_char_t *data, size_t length, void *ctx)
+{
+	str_append_ctx_t *append_ctx = (str_append_ctx_t *)ctx;
+	lexbor_str_t *str = append_ctx->str;
+	size_t needed = str->length + length;
+
+	if (needed > append_ctx->capacity)
+	{
+		size_t new_capacity = append_ctx->capacity != 0 ? append_ctx->capacity : 64;
+		while (new_capacity < needed)
+		{
+			new_capacity *= 2;
+		}
+		lxb_char_t *new_data = (lxb_char_t *)lexbor_realloc(str->data, new_capacity);
+		if (new_data == NULL)
+		{
+			return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+		}
+		str->data = new_data;
+		append_ctx->capacity = new_capacity;
+	}
+
+	memcpy(str->data + str->length, data, length);
+	str->length += length;
+
+	return LXB_STATUS_OK;
+}
+
+RING_FUNC(ring_html_node_style_by_name)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		RING_API_ERROR("Invalid element pointer.");
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)node->owner_document;
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	lxb_dom_element_t *element = lxb_dom_interface_element(node);
+	const lxb_css_rule_declaration_t *declr = lxb_dom_element_style_by_name(element, name, name_len);
+	if (declr == NULL)
+	{
+		return;
+	}
+
+	lexbor_str_t str = {0};
+	str_append_ctx_t append_ctx = {&str, 0};
+	lxb_status_t status = lxb_css_rule_declaration_serialize(declr, str_append_callback, &append_ctx);
+	if (status != LXB_STATUS_OK || str.data == NULL)
+	{
+		lexbor_free(str.data);
+		RING_API_ERROR("Failed to serialize CSS declaration.");
+		return;
+	}
+
+	/* Serialized form is "name: value". Return only the trimmed value. */
+	const lxb_char_t *value = str.data;
+	size_t value_len = str.length;
+	const lxb_char_t *colon = (const lxb_char_t *)memchr(str.data, ':', str.length);
+	if (colon != NULL)
+	{
+		value = colon + 1;
+		value_len = str.length - (size_t)(value - str.data);
+	}
+	while (value_len > 0 && (*value == ' ' || *value == '\t'))
+	{
+		value++;
+		value_len--;
+	}
+	while (value_len > 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t' || value[value_len - 1] == ';' || value[value_len - 1] == '\n' || value[value_len - 1] == '\r'))
+	{
+		value_len--;
+	}
+
+	RING_API_RETSTRING2((const char *)value, (int)value_len);
+	lexbor_free(str.data);
+}
+
+RING_FUNC(ring_html_node_style_set)
+{
+	if (RING_API_PARACOUNT != 3 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2) || !RING_API_ISSTRING(3))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+	const lxb_char_t *value = (const lxb_char_t *)RING_API_GETSTRING(3);
+	size_t value_len = (size_t)RING_API_GETSTRINGSIZE(3);
+
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		RING_API_ERROR("Invalid element pointer.");
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)node->owner_document;
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	lxb_dom_element_t *element = lxb_dom_interface_element(node);
+
+	if (value_len == 0)
+	{
+		lxb_dom_element_style_remove_by_name(element, name, name_len);
+		RING_API_RETNUMBER(1);
+		return;
+	}
+
+	size_t css_len = name_len + 2 + value_len;
+	lxb_char_t *css = (lxb_char_t *)lexbor_malloc(css_len + 1);
+	if (css == NULL)
+	{
+		RING_API_ERROR("Memory allocation error.");
+		return;
+	}
+	memcpy(css, name, name_len);
+	memcpy(css + name_len, ": ", 2);
+	memcpy(css + name_len + 2, value, value_len);
+	css[css_len] = '\0';
+
+	lxb_status_t status = lxb_dom_element_style_parse(element, css, css_len);
+	lexbor_free(css);
+
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to set CSS style.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_node_style_parse)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	const lxb_char_t *css = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t css_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		RING_API_ERROR("Invalid element pointer.");
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)node->owner_document;
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	lxb_dom_element_t *element = lxb_dom_interface_element(node);
+	lxb_status_t status = lxb_dom_element_style_parse(element, css, css_len);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to parse CSS style.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_node_style_remove)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		RING_API_ERROR("Invalid element pointer.");
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)node->owner_document;
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	lxb_dom_element_t *element = lxb_dom_interface_element(node);
+	lxb_dom_element_style_remove_by_name(element, name, name_len);
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_node_style_serialize)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+
+	if (node == NULL || node->type != LXB_DOM_NODE_TYPE_ELEMENT)
+	{
+		RING_API_ERROR("Invalid element pointer.");
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)node->owner_document;
+	if (!ensure_styles(document))
+	{
+		RING_API_ERROR("Failed to enable styles.");
+		return;
+	}
+
+	lxb_dom_element_t *element = lxb_dom_interface_element(node);
+
+	lexbor_str_t str = {0};
+	lxb_status_t status = lxb_dom_element_style_serialize_str(element, &str, LXB_DOM_ELEMENT_STYLE_OPT_UNDEF);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to serialize CSS style.");
+		return;
+	}
+
+	if (str.data != NULL && str.length > 0)
+	{
+		RING_API_RETSTRING2((const char *)lexbor_str_data(&str), (int)lexbor_str_length(&str));
+	}
+	else
+	{
+		RING_API_RETSTRING("");
+	}
+	lexbor_str_destroy(&str, node->owner_document->text, false);
+}
+
+typedef struct
+{
+	lxb_url_parser_t *parser;
+	lxb_url_t *url;
+}
+ring_url_t;
+
+void free_url(void *pState, void *pWrapped)
+{
+	(void)pState;
+	ring_url_t *wrapped = (ring_url_t *)pWrapped;
+
+	if (wrapped != NULL)
+	{
+		if (wrapped->parser != NULL)
+		{
+			lxb_url_parser_memory_destroy(wrapped->parser);
+			lxb_url_parser_destroy(wrapped->parser, true);
+		}
+		lexbor_free(wrapped);
+	}
+}
+
+RING_FUNC(ring_url_parse)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISSTRING(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	const lxb_char_t *url_data = (const lxb_char_t *)RING_API_GETSTRING(1);
+	size_t url_len = (size_t)RING_API_GETSTRINGSIZE(1);
+	const lxb_char_t *base_data = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t base_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	ring_url_t *wrapped = (ring_url_t *)lexbor_calloc(1, sizeof(ring_url_t));
+	if (wrapped == NULL)
+	{
+		RING_API_ERROR("Failed to create URL parser.");
+		return;
+	}
+
+	wrapped->parser = lxb_url_parser_create();
+	if (wrapped->parser == NULL || lxb_url_parser_init(wrapped->parser, NULL) != LXB_STATUS_OK)
+	{
+		free_url(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to create URL parser.");
+		return;
+	}
+
+	lxb_url_t *base_url = NULL;
+	if (base_len > 0)
+	{
+		base_url = lxb_url_parse(wrapped->parser, NULL, base_data, base_len);
+		if (base_url == NULL)
+		{
+			free_url(RING_API_STATE, wrapped);
+			RING_API_ERROR("Failed to parse base URL.");
+			return;
+		}
+	}
+
+	wrapped->url = lxb_url_parse(wrapped->parser, base_url, url_data, url_len);
+	if (wrapped->url == NULL)
+	{
+		free_url(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to parse URL.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(wrapped, RING_URL, free_url);
+}
+
+static ring_url_t *get_url(void *wrapped_ptr)
+{
+	return (ring_url_t *)wrapped_ptr;
+}
+
+RING_FUNC(ring_url_href)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	lexbor_str_t str = {0};
+	str_append_ctx_t append_ctx = {&str, 0};
+	lxb_status_t status = lxb_url_serialize(wrapped->url, str_append_callback, &append_ctx, false);
+	if (status != LXB_STATUS_OK)
+	{
+		lexbor_free(str.data);
+		RING_API_ERROR("Failed to serialize URL.");
+		return;
+	}
+
+	if (str.data != NULL)
+	{
+		RING_API_RETSTRING2((const char *)lexbor_str_data(&str), (int)lexbor_str_length(&str));
+		lexbor_free(str.data);
+	}
+	else
+	{
+		RING_API_RETSTRING("");
+	}
+}
+
+RING_FUNC(ring_url_scheme)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *scheme = lxb_url_scheme(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)scheme), (int)lexbor_str_length((lexbor_str_t *)scheme));
+}
+
+RING_FUNC(ring_url_username)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *username = lxb_url_username(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)username), (int)lexbor_str_length((lexbor_str_t *)username));
+}
+
+RING_FUNC(ring_url_password)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *password = lxb_url_password(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)password), (int)lexbor_str_length((lexbor_str_t *)password));
+}
+
+RING_FUNC(ring_url_hostname)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	lexbor_str_t str = {0};
+	str_append_ctx_t append_ctx = {&str, 0};
+	lxb_status_t status = lxb_url_serialize_host(lxb_url_host(wrapped->url), str_append_callback, &append_ctx);
+	if (status != LXB_STATUS_OK)
+	{
+		lexbor_free(str.data);
+		RING_API_ERROR("Failed to serialize URL host.");
+		return;
+	}
+
+	if (str.data != NULL)
+	{
+		RING_API_RETSTRING2((const char *)lexbor_str_data(&str), (int)lexbor_str_length(&str));
+		lexbor_free(str.data);
+	}
+	else
+	{
+		RING_API_RETSTRING("");
+	}
+}
+
+RING_FUNC(ring_url_port)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	if (!lxb_url_has_port(wrapped->url))
+	{
+		return;
+	}
+
+	RING_API_RETNUMBER(lxb_url_port(wrapped->url));
+}
+
+RING_FUNC(ring_url_path)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *path = lxb_url_path_str(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)path), (int)lexbor_str_length((lexbor_str_t *)path));
+}
+
+RING_FUNC(ring_url_query)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *query = lxb_url_query(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)query), (int)lexbor_str_length((lexbor_str_t *)query));
+}
+
+RING_FUNC(ring_url_fragment)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_t *wrapped = get_url(RING_API_GETCPOINTER(1, RING_URL));
+	if (wrapped == NULL || wrapped->url == NULL)
+	{
+		RING_API_ERROR("Invalid URL pointer.");
+		return;
+	}
+
+	const lexbor_str_t *fragment = lxb_url_fragment(wrapped->url);
+	RING_API_RETSTRING2((const char *)lexbor_str_data((lexbor_str_t *)fragment), (int)lexbor_str_length((lexbor_str_t *)fragment));
+}
+
+typedef struct
+{
+	lxb_url_search_params_t *params;
+	lexbor_mraw_t *mraw;
+}
+ring_url_search_params_t;
+
+void free_url_search_params(void *pState, void *pWrapped)
+{
+	(void)pState;
+	ring_url_search_params_t *wrapped = (ring_url_search_params_t *)pWrapped;
+
+	if (wrapped != NULL)
+	{
+		if (wrapped->params != NULL)
+		{
+			lxb_url_search_params_destroy(wrapped->params);
+		}
+		if (wrapped->mraw != NULL)
+		{
+			lexbor_mraw_destroy(wrapped->mraw, true);
+		}
+		lexbor_free(wrapped);
+	}
+}
+
+RING_FUNC(ring_url_search_params_create)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISSTRING(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	const lxb_char_t *query = (const lxb_char_t *)RING_API_GETSTRING(1);
+	size_t query_len = (size_t)RING_API_GETSTRINGSIZE(1);
+
+	ring_url_search_params_t *wrapped = (ring_url_search_params_t *)lexbor_calloc(1, sizeof(ring_url_search_params_t));
+	if (wrapped == NULL)
+	{
+		RING_API_ERROR("Memory allocation error.");
+		return;
+	}
+
+	wrapped->mraw = lexbor_mraw_create();
+	if (wrapped->mraw == NULL || lexbor_mraw_init(wrapped->mraw, 4096) != LXB_STATUS_OK)
+	{
+		free_url_search_params(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to create search params memory.");
+		return;
+	}
+
+	wrapped->params = lxb_url_search_params_init(wrapped->mraw, query, query_len);
+	if (wrapped->params == NULL)
+	{
+		free_url_search_params(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to create search params.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(wrapped, RING_URL_SEARCH_PARAMS, free_url_search_params);
+}
+
+static ring_url_search_params_t *get_search_params(void *wrapped_ptr)
+{
+	return (ring_url_search_params_t *)wrapped_ptr;
+}
+
+RING_FUNC(ring_url_search_params_get)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	lexbor_str_t *value = lxb_url_search_params_get(wrapped->params, name, name_len);
+	if (value != NULL)
+	{
+		RING_API_RETSTRING2((const char *)lexbor_str_data(value), (int)lexbor_str_length(value));
+	}
+}
+
+RING_FUNC(ring_url_search_params_get_all)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	size_t count = lxb_url_search_params_get_count(wrapped->params, name, name_len);
+	List *pResultList = RING_API_NEWLIST;
+
+	if (count > 0)
+	{
+		lexbor_str_t **buffer = (lexbor_str_t **)lexbor_calloc(count, sizeof(lexbor_str_t *));
+		if (buffer == NULL)
+		{
+			RING_API_ERROR("Memory allocation error.");
+			return;
+		}
+
+		size_t found = lxb_url_search_params_get_all(wrapped->params, name, name_len, buffer, count);
+		for (size_t i = 0; i < found; i++)
+		{
+			ring_list_addstring2_gc(RING_API_STATE, pResultList, (const char *)lexbor_str_data(buffer[i]), (int)lexbor_str_length(buffer[i]));
+		}
+
+		lexbor_free(buffer);
+	}
+
+	RING_API_RETLIST(pResultList);
+}
+
+RING_FUNC(ring_url_search_params_has)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	RING_API_RETNUMBER(lxb_url_search_params_has(wrapped->params, name, name_len, NULL, 0));
+}
+
+RING_FUNC(ring_url_search_params_append)
+{
+	if (RING_API_PARACOUNT != 3 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2) || !RING_API_ISSTRING(3))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+	const lxb_char_t *value = (const lxb_char_t *)RING_API_GETSTRING(3);
+	size_t value_len = (size_t)RING_API_GETSTRINGSIZE(3);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	if (lxb_url_search_params_append(wrapped->params, name, name_len, value, value_len) == NULL)
+	{
+		RING_API_ERROR("Failed to append search param.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_url_search_params_set)
+{
+	if (RING_API_PARACOUNT != 3 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2) || !RING_API_ISSTRING(3))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+	const lxb_char_t *value = (const lxb_char_t *)RING_API_GETSTRING(3);
+	size_t value_len = (size_t)RING_API_GETSTRINGSIZE(3);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	if (lxb_url_search_params_set(wrapped->params, name, name_len, value, value_len) == NULL)
+	{
+		RING_API_ERROR("Failed to set search param.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_url_search_params_delete)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+	const lxb_char_t *name = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t name_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	lxb_url_search_params_delete(wrapped->params, name, name_len, NULL, 0);
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_url_search_params_sort)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	lxb_url_search_params_sort(wrapped->params);
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_url_search_params_entries)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	List *pResultList = RING_API_NEWLIST;
+
+	for (lxb_url_search_entry_t *entry = wrapped->params->first; entry != NULL; entry = entry->next)
+	{
+		List *pEntry = ring_list_newlist_gc(RING_API_STATE, pResultList);
+		ring_list_addstring2_gc(RING_API_STATE, pEntry, (const char *)lexbor_str_data(&entry->name), (int)lexbor_str_length(&entry->name));
+		ring_list_addstring2_gc(RING_API_STATE, pEntry, (const char *)lexbor_str_data(&entry->value), (int)lexbor_str_length(&entry->value));
+	}
+
+	RING_API_RETLIST(pResultList);
+}
+
+RING_FUNC(ring_url_search_params_serialize)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_url_search_params_t *wrapped = get_search_params(RING_API_GETCPOINTER(1, RING_URL_SEARCH_PARAMS));
+
+	if (wrapped == NULL || wrapped->params == NULL)
+	{
+		RING_API_ERROR("Invalid search params pointer.");
+		return;
+	}
+
+	lexbor_str_t str = {0};
+	str_append_ctx_t append_ctx = {&str, 0};
+	lxb_status_t status = lxb_url_search_params_serialize(wrapped->params, str_append_callback, &append_ctx);
+	if (status != LXB_STATUS_OK)
+	{
+		lexbor_free(str.data);
+		RING_API_ERROR("Failed to serialize search params.");
+		return;
+	}
+
+	if (str.data != NULL)
+	{
+		RING_API_RETSTRING2((const char *)lexbor_str_data(&str), (int)lexbor_str_length(&str));
+		lexbor_free(str.data);
+	}
+	else
+	{
+		RING_API_RETSTRING("");
+	}
+}
+
 RING_LIBINIT
 {
 	RING_API_REGISTER("html_parse", ring_html_parse);
@@ -1697,4 +2708,34 @@ RING_LIBINIT
 	RING_API_REGISTER("html_parser_create", ring_html_parser_create);
 	RING_API_REGISTER("html_parser_feed", ring_html_parser_feed);
 	RING_API_REGISTER("html_parser_finish", ring_html_parser_finish);
+
+	RING_API_REGISTER("html_doc_enable_styles", ring_html_doc_enable_styles);
+	RING_API_REGISTER("html_doc_styles_enabled", ring_html_doc_styles_enabled);
+	RING_API_REGISTER("html_node_style_by_name", ring_html_node_style_by_name);
+	RING_API_REGISTER("html_node_style_set", ring_html_node_style_set);
+	RING_API_REGISTER("html_node_style_parse", ring_html_node_style_parse);
+	RING_API_REGISTER("html_node_style_remove", ring_html_node_style_remove);
+	RING_API_REGISTER("html_node_style_serialize", ring_html_node_style_serialize);
+
+	RING_API_REGISTER("url_parse", ring_url_parse);
+	RING_API_REGISTER("url_href", ring_url_href);
+	RING_API_REGISTER("url_scheme", ring_url_scheme);
+	RING_API_REGISTER("url_username", ring_url_username);
+	RING_API_REGISTER("url_password", ring_url_password);
+	RING_API_REGISTER("url_hostname", ring_url_hostname);
+	RING_API_REGISTER("url_port", ring_url_port);
+	RING_API_REGISTER("url_path", ring_url_path);
+	RING_API_REGISTER("url_query", ring_url_query);
+	RING_API_REGISTER("url_fragment", ring_url_fragment);
+
+	RING_API_REGISTER("url_search_params_create", ring_url_search_params_create);
+	RING_API_REGISTER("url_search_params_get", ring_url_search_params_get);
+	RING_API_REGISTER("url_search_params_get_all", ring_url_search_params_get_all);
+	RING_API_REGISTER("url_search_params_has", ring_url_search_params_has);
+	RING_API_REGISTER("url_search_params_append", ring_url_search_params_append);
+	RING_API_REGISTER("url_search_params_set", ring_url_search_params_set);
+	RING_API_REGISTER("url_search_params_delete", ring_url_search_params_delete);
+	RING_API_REGISTER("url_search_params_sort", ring_url_search_params_sort);
+	RING_API_REGISTER("url_search_params_entries", ring_url_search_params_entries);
+	RING_API_REGISTER("url_search_params_serialize", ring_url_search_params_serialize);
 }
