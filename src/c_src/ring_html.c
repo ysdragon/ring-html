@@ -4,9 +4,11 @@
 
 #include <lexbor/css/css.h>
 #include <lexbor/selectors/selectors.h>
+#include <lexbor/encoding/encoding.h>
 
 #define RING_HTML_DOC "HTML_DOC"
 #define RING_HTML_NODE "HTML_NODE"
+#define RING_HTML_PARSER "HTML_PARSER"
 
 void free_html_doc(void *pState, void *pDoc)
 {
@@ -16,25 +18,253 @@ void free_html_doc(void *pState, void *pDoc)
 	}
 }
 
+static lxb_html_document_t *parse_document(const lxb_char_t *data, size_t length, bool scripting)
+{
+	lxb_html_parser_t *parser = lxb_html_parser_create();
+	if (parser == NULL)
+	{
+		return NULL;
+	}
+
+	if (lxb_html_parser_init(parser) != LXB_STATUS_OK)
+	{
+		lxb_html_parser_destroy(parser);
+		return NULL;
+	}
+
+	lxb_html_parser_scripting_set(parser, scripting);
+
+	lxb_html_document_t *document = lxb_html_parse(parser, data, length);
+
+	lxb_html_parser_destroy(parser);
+
+	return document;
+}
+
 RING_FUNC(ring_html_parse)
 {
-	if (RING_API_PARACOUNT != 1 || !RING_API_ISSTRING(1))
+	if ((RING_API_PARACOUNT != 1 && RING_API_PARACOUNT != 2) || !RING_API_ISSTRING(1))
 	{
 		RING_API_ERROR(RING_API_BADPARATYPE);
 		return;
 	}
 	const lxb_char_t *html = (const lxb_char_t *)RING_API_GETSTRING(1);
 	size_t html_len = (size_t)RING_API_GETSTRINGSIZE(1);
-	lxb_html_document_t *document = lxb_html_document_create();
+	bool scripting = false;
+	if (RING_API_PARACOUNT == 2)
+	{
+		if (!RING_API_ISNUMBER(2))
+		{
+			RING_API_ERROR(RING_API_BADPARATYPE);
+			return;
+		}
+		scripting = (RING_API_GETNUMBER(2) != 0);
+	}
+
+	lxb_html_document_t *document = parse_document(html, html_len, scripting);
 	if (document == NULL)
 	{
-		RING_API_ERROR("Failed to create Lexbor document.");
+		RING_API_ERROR("Failed to parse HTML.");
 		return;
 	}
-	lxb_status_t status = lxb_html_document_parse(document, html, html_len);
+
+	RING_API_RETMANAGEDCPOINTER(document, RING_HTML_DOC, free_html_doc);
+}
+
+static const lxb_encoding_data_t *detect_encoding_data(const lxb_char_t *data, size_t length)
+{
+	lxb_encoding_t encoding = lxb_encoding_bom_sniff(data, length);
+
+	if (encoding == LXB_ENCODING_DEFAULT || encoding == LXB_ENCODING_UNDEFINED || encoding == LXB_ENCODING_AUTO)
+	{
+		lxb_html_encoding_t *em = lxb_html_encoding_create();
+		if (em != NULL && lxb_html_encoding_init(em) == LXB_STATUS_OK)
+		{
+			size_t name_length = 0;
+			const lxb_char_t *name = lxb_html_encoding_prescan(em, data, data + length, &name_length);
+			if (name != NULL)
+			{
+				encoding = lxb_encoding_prescan_validate(name, name_length);
+			}
+		}
+		if (em != NULL)
+		{
+			lxb_html_encoding_destroy(em, true);
+		}
+	}
+
+	if (encoding == LXB_ENCODING_DEFAULT || encoding == LXB_ENCODING_UNDEFINED || encoding == LXB_ENCODING_AUTO ||
+		encoding == LXB_ENCODING_REPLACEMENT)
+	{
+		encoding = LXB_ENCODING_UTF_8;
+	}
+
+	return lxb_encoding_data(encoding);
+}
+
+static size_t utf8_encode_codepoint(uint32_t cp, lxb_char_t *out)
+{
+	if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+	{
+		cp = 0xFFFD;
+	}
+
+	if (cp < 0x80)
+	{
+		out[0] = (lxb_char_t)cp;
+		return 1;
+	}
+	if (cp < 0x800)
+	{
+		out[0] = (lxb_char_t)(0xC0 | (cp >> 6));
+		out[1] = (lxb_char_t)(0x80 | (cp & 0x3F));
+		return 2;
+	}
+	if (cp < 0x10000)
+	{
+		out[0] = (lxb_char_t)(0xE0 | (cp >> 12));
+		out[1] = (lxb_char_t)(0x80 | ((cp >> 6) & 0x3F));
+		out[2] = (lxb_char_t)(0x80 | (cp & 0x3F));
+		return 3;
+	}
+
+	out[0] = (lxb_char_t)(0xF0 | (cp >> 18));
+	out[1] = (lxb_char_t)(0x80 | ((cp >> 12) & 0x3F));
+	out[2] = (lxb_char_t)(0x80 | ((cp >> 6) & 0x3F));
+	out[3] = (lxb_char_t)(0x80 | (cp & 0x3F));
+	return 4;
+}
+
+static lxb_char_t *decode_to_utf8(const lxb_encoding_data_t *enc_data, const lxb_char_t *data, size_t length, size_t *out_length)
+{
+	lxb_encoding_decode_t decode;
+	lxb_codepoint_t cpbuf[1024];
+	static const lxb_codepoint_t replacement[] = {0xFFFD};
+	lxb_char_t *out;
+	size_t out_used = 0;
+	const lxb_char_t *p = data;
+	const lxb_char_t *end = data + length;
+	lxb_status_t status;
+
+	*out_length = 0;
+
+	if (enc_data == NULL || enc_data->decode == NULL)
+	{
+		return NULL;
+	}
+
+	out = (lxb_char_t *)lexbor_malloc(length * 4 + 16);
+	if (out == NULL)
+	{
+		return NULL;
+	}
+
+	status = lxb_encoding_decode_init(&decode, enc_data, cpbuf, sizeof(cpbuf) / sizeof(cpbuf[0]));
 	if (status != LXB_STATUS_OK)
 	{
-		lxb_html_document_destroy(document);
+		lexbor_free(out);
+		return NULL;
+	}
+
+	lxb_encoding_decode_replace_set(&decode, replacement, 1);
+
+	do
+	{
+		status = enc_data->decode(&decode, &p, end);
+
+		for (size_t i = 0; i < lxb_encoding_decode_buf_used(&decode); i++)
+		{
+			out_used += utf8_encode_codepoint(cpbuf[i], out + out_used);
+		}
+		lxb_encoding_decode_buf_used_set(&decode, 0);
+	}
+	while (status == LXB_STATUS_SMALL_BUFFER);
+
+	do
+	{
+		status = lxb_encoding_decode_finish(&decode);
+
+		for (size_t i = 0; i < lxb_encoding_decode_buf_used(&decode); i++)
+		{
+			out_used += utf8_encode_codepoint(cpbuf[i], out + out_used);
+		}
+		lxb_encoding_decode_buf_used_set(&decode, 0);
+	}
+	while (status == LXB_STATUS_SMALL_BUFFER);
+
+	*out_length = out_used;
+	return out;
+}
+
+RING_FUNC(ring_html_detect_encoding)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISSTRING(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	const lxb_char_t *data = (const lxb_char_t *)RING_API_GETSTRING(1);
+	size_t data_len = (size_t)RING_API_GETSTRINGSIZE(1);
+
+	const lxb_encoding_data_t *enc_data = detect_encoding_data(data, data_len);
+
+	if (enc_data != NULL && enc_data->name != NULL)
+	{
+		RING_API_RETSTRING((const char *)enc_data->name);
+	}
+	else
+	{
+		RING_API_RETSTRING("utf-8");
+	}
+}
+
+RING_FUNC(ring_html_parse_bytes)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISSTRING(1) || !RING_API_ISNUMBER(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	const lxb_char_t *data = (const lxb_char_t *)RING_API_GETSTRING(1);
+	size_t data_len = (size_t)RING_API_GETSTRINGSIZE(1);
+	bool scripting = (RING_API_GETNUMBER(2) != 0);
+
+	const lxb_encoding_data_t *enc_data = detect_encoding_data(data, data_len);
+	lxb_html_document_t *document = NULL;
+
+	if (enc_data == NULL || enc_data->encoding == LXB_ENCODING_UTF_8)
+	{
+		lxb_encoding_utf_8_skip_bom(&data, &data_len);
+		document = parse_document(data, data_len, scripting);
+	}
+	else
+	{
+		const lxb_char_t *p = data;
+		size_t length = data_len;
+
+		if (enc_data->encoding == LXB_ENCODING_UTF_16LE)
+		{
+			lxb_encoding_utf_16le_skip_bom(&p, &length);
+		}
+		else if (enc_data->encoding == LXB_ENCODING_UTF_16BE)
+		{
+			lxb_encoding_utf_16be_skip_bom(&p, &length);
+		}
+
+		size_t decoded_len = 0;
+		lxb_char_t *decoded = decode_to_utf8(enc_data, p, length, &decoded_len);
+		if (decoded == NULL)
+		{
+			RING_API_ERROR("Failed to decode HTML bytes.");
+			return;
+		}
+
+		document = parse_document(decoded, decoded_len, scripting);
+		lexbor_free(decoded);
+	}
+
+	if (document == NULL)
+	{
 		RING_API_ERROR("Failed to parse HTML.");
 		return;
 	}
@@ -1202,6 +1432,213 @@ RING_FUNC(ring_html_create_document_fragment)
 	RING_API_RETMANAGEDCPOINTER(fragment, RING_HTML_NODE, NULL);
 }
 
+RING_FUNC(ring_html_parse_fragment)
+{
+	if (RING_API_PARACOUNT != 3 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2) || !RING_API_ISSTRING(3))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_html_document_t *document = (lxb_html_document_t *)RING_API_GETCPOINTER(1, RING_HTML_DOC);
+	const lxb_char_t *html = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t html_len = (size_t)RING_API_GETSTRINGSIZE(2);
+	const lxb_char_t *context = (const lxb_char_t *)RING_API_GETSTRING(3);
+	size_t context_len = (size_t)RING_API_GETSTRINGSIZE(3);
+
+	if (document == NULL)
+	{
+		RING_API_ERROR("Invalid document pointer.");
+		return;
+	}
+
+	lxb_tag_id_t tag_id = lxb_tag_id_by_name(document->dom_document.tags, context, context_len);
+	if (tag_id == LXB_TAG__UNDEF)
+	{
+		tag_id = LXB_TAG_DIV;
+	}
+
+	lxb_html_parser_t *parser = lxb_html_parser_create();
+	if (parser == NULL || lxb_html_parser_init(parser) != LXB_STATUS_OK)
+	{
+		if (parser != NULL)
+		{
+			lxb_html_parser_destroy(parser);
+		}
+		RING_API_ERROR("Failed to create HTML parser.");
+		return;
+	}
+
+	lxb_dom_node_t *root = lxb_html_parse_fragment_by_tag_id(parser, document, tag_id, LXB_NS_HTML, html, html_len);
+
+	lxb_html_parser_destroy(parser);
+
+	if (root == NULL)
+	{
+		RING_API_ERROR("Failed to parse HTML fragment.");
+		return;
+	}
+
+	RING_API_RETMANAGEDCPOINTER(root, RING_HTML_NODE, NULL);
+}
+
+RING_FUNC(ring_html_node_serialize_ext)
+{
+	if (RING_API_PARACOUNT != 4 || !RING_API_ISCPOINTER(1) || !RING_API_ISNUMBER(2) || !RING_API_ISSTRING(3) || !RING_API_ISNUMBER(4))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	lxb_dom_node_t *node = (lxb_dom_node_t *)RING_API_GETCPOINTER(1, RING_HTML_NODE);
+	lxb_html_serialize_ext_opt_t opt = (lxb_html_serialize_ext_opt_t)RING_API_GETNUMBER(2);
+	const lxb_char_t *indent_data = (const lxb_char_t *)RING_API_GETSTRING(3);
+	size_t indent_len = (size_t)RING_API_GETSTRINGSIZE(3);
+	bool with_current = (RING_API_GETNUMBER(4) != 0);
+
+	if (node == NULL)
+	{
+		RING_API_ERROR("Invalid node pointer.");
+		return;
+	}
+
+	lexbor_str_t indent;
+	indent.data = (lxb_char_t *)indent_data;
+	indent.length = indent_len;
+
+	lexbor_str_t str = {0};
+	lxb_status_t status = lxb_html_serialize_ext_tree_str(node, &str, opt, &indent, with_current);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to serialize node.");
+		return;
+	}
+
+	RING_API_RETSTRING2((const char *)lexbor_str_data(&str), (int)lexbor_str_length(&str));
+	lexbor_str_destroy(&str, node->owner_document->text, false);
+}
+
+typedef struct
+{
+	lxb_html_parser_t *parser;
+	lxb_html_document_t *doc;
+	bool finished;
+}
+ring_html_parser_t;
+
+void free_html_parser(void *pState, void *pWrapped)
+{
+	(void)pState;
+	ring_html_parser_t *wrapped = (ring_html_parser_t *)pWrapped;
+
+	if (wrapped != NULL)
+	{
+		if (wrapped->parser != NULL)
+		{
+			lxb_html_parser_destroy(wrapped->parser);
+		}
+		lexbor_free(wrapped);
+	}
+}
+
+RING_FUNC(ring_html_parser_create)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISNUMBER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+	bool scripting = (RING_API_GETNUMBER(1) != 0);
+
+	ring_html_parser_t *wrapped = (ring_html_parser_t *)lexbor_calloc(1, sizeof(ring_html_parser_t));
+	if (wrapped == NULL)
+	{
+		RING_API_ERROR("Failed to create HTML parser.");
+		return;
+	}
+
+	wrapped->parser = lxb_html_parser_create();
+	if (wrapped->parser == NULL || lxb_html_parser_init(wrapped->parser) != LXB_STATUS_OK)
+	{
+		free_html_parser(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to create HTML parser.");
+		return;
+	}
+
+	lxb_html_parser_scripting_set(wrapped->parser, scripting);
+
+	wrapped->doc = lxb_html_parse_chunk_begin(wrapped->parser);
+	if (wrapped->doc == NULL)
+	{
+		free_html_parser(RING_API_STATE, wrapped);
+		RING_API_ERROR("Failed to begin HTML parsing.");
+		return;
+	}
+
+	wrapped->finished = false;
+
+	RING_API_RETMANAGEDCPOINTER(wrapped, RING_HTML_PARSER, free_html_parser);
+}
+
+RING_FUNC(ring_html_parser_feed)
+{
+	if (RING_API_PARACOUNT != 2 || !RING_API_ISCPOINTER(1) || !RING_API_ISSTRING(2))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_html_parser_t *wrapped = (ring_html_parser_t *)RING_API_GETCPOINTER(1, RING_HTML_PARSER);
+	const lxb_char_t *chunk = (const lxb_char_t *)RING_API_GETSTRING(2);
+	size_t chunk_len = (size_t)RING_API_GETSTRINGSIZE(2);
+
+	if (wrapped == NULL || wrapped->parser == NULL || wrapped->finished)
+	{
+		RING_API_ERROR("Invalid or finished HTML parser.");
+		return;
+	}
+
+	lxb_status_t status = lxb_html_parse_chunk_process(wrapped->parser, chunk, chunk_len);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to process HTML chunk.");
+		return;
+	}
+
+	RING_API_RETNUMBER(1);
+}
+
+RING_FUNC(ring_html_parser_finish)
+{
+	if (RING_API_PARACOUNT != 1 || !RING_API_ISCPOINTER(1))
+	{
+		RING_API_ERROR(RING_API_BADPARATYPE);
+		return;
+	}
+
+	ring_html_parser_t *wrapped = (ring_html_parser_t *)RING_API_GETCPOINTER(1, RING_HTML_PARSER);
+
+	if (wrapped == NULL || wrapped->parser == NULL || wrapped->finished)
+	{
+		RING_API_ERROR("Invalid or finished HTML parser.");
+		return;
+	}
+
+	lxb_status_t status = lxb_html_parse_chunk_end(wrapped->parser);
+	if (status != LXB_STATUS_OK)
+	{
+		RING_API_ERROR("Failed to finish HTML parsing.");
+		return;
+	}
+
+	wrapped->finished = true;
+
+	lxb_html_document_t *document = wrapped->doc;
+	wrapped->doc = NULL;
+
+	RING_API_RETMANAGEDCPOINTER(document, RING_HTML_DOC, free_html_doc);
+}
+
 RING_LIBINIT
 {
 	RING_API_REGISTER("html_parse", ring_html_parse);
@@ -1252,4 +1689,12 @@ RING_LIBINIT
 	RING_API_REGISTER("html_node_name", ring_html_node_name);
 	RING_API_REGISTER("html_create_comment", ring_html_create_comment);
 	RING_API_REGISTER("html_create_document_fragment", ring_html_create_document_fragment);
+
+	RING_API_REGISTER("html_parse_bytes", ring_html_parse_bytes);
+	RING_API_REGISTER("html_detect_encoding", ring_html_detect_encoding);
+	RING_API_REGISTER("html_parse_fragment", ring_html_parse_fragment);
+	RING_API_REGISTER("html_node_serialize_ext", ring_html_node_serialize_ext);
+	RING_API_REGISTER("html_parser_create", ring_html_parser_create);
+	RING_API_REGISTER("html_parser_feed", ring_html_parser_feed);
+	RING_API_REGISTER("html_parser_finish", ring_html_parser_finish);
 }

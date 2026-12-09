@@ -5,12 +5,46 @@ class HTML
 	# Document pointer to the parsed HTML
 	pDoc
 
+	# Detected encoding name and scripting flag used for this document
+	cEncoding = "utf-8"
+	nScripting = 0
+
 	# Parse an HTML string and create a document object
-	func init html
-		pDoc = html_parse(html)
+	# Accepts either an HTML string, or a hash-list of options:
+	#   new HTML(htmlString)
+	#   new HTML([ :html = htmlString ])
+	#   new HTML([ :bytes = rawBytes ])              (encoding auto-detected)
+	#   new HTML([ :scripting = true ])              (with :html or :bytes)
+	func init params
+		nScripting = 0
+		cEncoding = "utf-8"
+		if islist(params)
+			if not isNull(params[:scripting])
+				if params[:scripting]
+					nScripting = 1
+				ok
+			ok
+			if not isNull(params[:bytes])
+				cEncoding = html_detect_encoding(params[:bytes])
+				pDoc = html_parse_bytes(params[:bytes], nScripting)
+			ok
+			if isNull(pDoc) and not isNull(params[:html])
+				pDoc = html_parse(params[:html], nScripting)
+			ok
+		else
+			pDoc = html_parse(params, nScripting)
+		ok
 		if isNull(pDoc)
 			raise("Failed to parse HTML document.")
 		ok
+
+	# The encoding detected for this document ("utf-8" for regular strings)
+	func encoding
+		return cEncoding
+
+	# Whether the parser ran with scripting enabled (affects <noscript> handling)
+	func scripting
+		return nScripting
 
 	# Find all elements matching a CSS selector
 	# Returns: list of HTMLNode objects
@@ -100,6 +134,33 @@ class HTML
 			return new HTMLNode(pFragment)
 		ok
 		return NULL
+
+	# Parse an HTML fragment in a neutral (div) context
+	# Returns: HTMLNode root whose children are the parsed fragment nodes
+	func parseFragment htmlText
+		return parseFragmentIn(htmlText, "div")
+
+	# Parse an HTML fragment in the context of the given tag name
+	# (e.g. "tr", "td", "li" or "title" for context-sensitive parsing)
+	# Returns: HTMLNode root whose children are the parsed fragment nodes
+	func parseFragmentIn htmlText, contextTag
+		pRoot = html_parse_fragment(pDoc, htmlText, contextTag)
+		if not isNull(pRoot)
+			return new HTMLNode(pRoot)
+		ok
+		return NULL
+
+	# Serialize the document with the extended serializer (see HTMLNode.serializeExt)
+	func serializeExt options
+		pRoot = root()
+		if isNull(pRoot)
+			return NULL
+		ok
+		return pRoot.serializeExt(options)
+
+	# Serialize the document with pretty-printing (indentation and newlines)
+	func prettyHTML
+		return serializeExt([:pretty = true])
 
 	# Get the root <html> element
 	# Returns: HTMLNode or NULL
@@ -488,3 +549,102 @@ class HTMLNode
 			return NULL
 		ok
 		return html_node_inner_html(pNode)
+
+	# Serialize this node (and its subtree) with the extended serializer
+	# options is a hash-list; all keys are optional booleans unless noted:
+	#   :pretty            indentation and newlines
+	#   :indent            indent string for pretty-printing (default: two spaces)
+	#   :skipWhitespace    skip whitespace-only text nodes
+	#   :skipComments      omit comment nodes
+	#   :replaceNewline    replace newlines in text with spaces
+	#   :raw               do not escape entities in text
+	#   :withoutClosing    omit closing tags
+	#   :withNamespace     include namespace prefixes in tag names
+	#   :fullDoctype       serialize DOCTYPE with PUBLIC/SYSTEM identifiers
+	#   :childrenOnly      serialize only the children, not this node itself
+	func serializeExt options
+		if isNull(pNode)
+			return NULL
+		ok
+		if isNull(options)
+			options = []
+		ok
+		nOpt = 0
+		if not isNull(options[:skipWhitespace]) and options[:skipWhitespace]
+			nOpt += 1
+		ok
+		if not isNull(options[:skipComments]) and options[:skipComments]
+			nOpt += 2
+		ok
+		if not isNull(options[:replaceNewline]) and options[:replaceNewline]
+			nOpt += 4
+		ok
+		if not isNull(options[:raw]) and options[:raw]
+			nOpt += 8
+		ok
+		if not isNull(options[:withoutClosing]) and options[:withoutClosing]
+			nOpt += 16
+		ok
+		if not isNull(options[:withNamespace]) and options[:withNamespace]
+			nOpt += 32
+		ok
+		if not isNull(options[:fullDoctype]) and options[:fullDoctype]
+			nOpt += 64
+		ok
+		if not isNull(options[:pretty]) and options[:pretty]
+			nOpt += 128
+		ok
+		cIndent = "  "
+		if not isNull(options[:indent])
+			cIndent = options[:indent]
+		ok
+		nWithCurrent = 1
+		if not isNull(options[:childrenOnly]) and options[:childrenOnly]
+			nWithCurrent = 0
+		ok
+		return html_node_serialize_ext(pNode, nOpt, cIndent, nWithCurrent)
+
+	# Serialize this node with pretty-printing (indentation and newlines)
+	func prettyHTML
+		return serializeExt([:pretty = true])
+
+class HTMLParser
+	# Chunked (streaming) HTML parser: feed chunks as they arrive,
+	# then call finish() to get the completed HTML document.
+	#
+	#   parser = new HTMLParser([ :scripting = false ])
+	#   parser.feed(chunk1)
+	#   parser.feed(chunk2)
+	#   doc = parser.finish()
+	pParser
+	nScripting = 0
+
+	func init params
+		nScripting = 0
+		if isnumber(params)
+			if params
+				nScripting = 1
+			ok
+		ok
+		if islist(params)
+			if not isNull(params[:scripting])
+				if params[:scripting]
+					nScripting = 1
+				ok
+			ok
+		ok
+		pParser = html_parser_create(nScripting)
+		if isNull(pParser)
+			raise("Failed to create HTML parser.")
+		ok
+
+	# Feed one chunk of HTML to the parser
+	func feed chunk
+		html_parser_feed(pParser, chunk)
+
+	# Finish parsing and return the resulting HTML document
+	func finish
+		oDoc = new HTML("")
+		oDoc.pDoc = html_parser_finish(pParser)
+		oDoc.nScripting = nScripting
+		return oDoc

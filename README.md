@@ -95,6 +95,10 @@ The main document parser class.
 | Method | Description |
 |--------|-------------|
 | `new HTML(html)` | Parse HTML string and create document |
+| `new HTML([:html = html, :scripting = bool])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
+| `new HTML([:bytes = rawBytes])` | Parse raw bytes, auto-detecting the encoding (BOM / `<meta charset>` prescan) and decoding to UTF-8 |
+| `encoding()` | Get the detected encoding name (e.g. `"windows-1251"`, `"utf-8"`) |
+| `scripting()` | Get whether scripting was enabled for this document → `bool` |
 | `find(selector)` | Find all elements matching CSS selector → `[HTMLNode, ...]` |
 | `findAttr(selector, attrName)` | Find all elements matching CSS selector and return attribute values → `[string, ...]` |
 | `getElementById(id)` | Get the first element with the given id → `HTMLNode` or `NULL` |
@@ -107,6 +111,10 @@ The main document parser class.
 | `createTextNode(text)` | Create a new text node → `HTMLNode` |
 | `createComment(text)` | Create a new comment node → `HTMLNode` |
 | `createDocumentFragment()` | Create a new document fragment → `HTMLNode` |
+| `parseFragment(html)` | Parse an HTML fragment in a `div` context; returns a root `HTMLNode` whose children are the parsed nodes |
+| `parseFragmentIn(html, contextTag)` | Parse an HTML fragment in the context of a tag (e.g. `"table"`, `"tr"`, `"title"`) |
+| `serializeExt(options)` | Serialize the document with the extended serializer (see `HTMLNode.serializeExt`) |
+| `prettyHTML()` | Serialize the document with pretty-printing |
 
 ### HTMLNode Class
 
@@ -121,6 +129,8 @@ Represents a DOM node with full navigation and manipulation capabilities.
 | `html()` | Get outer HTML (includes the tag itself) |
 | `innerHTML()` | Get inner HTML (children only) |
 | `tag()` | Get tag name (e.g., `"div"`, `"p"`) |
+| `serializeExt(options)` | Extended serialization with options hash (`:pretty`, `:indent`, `:skipComments`, `:skipWhitespace`, `:replaceNewline`, `:raw`, `:withoutClosing`, `:withNamespace`, `:fullDoctype`, `:childrenOnly`) |
+| `prettyHTML()` | Pretty-printed serialization of this node |
 
 #### Attributes
 
@@ -166,6 +176,23 @@ Represents a DOM node with full navigation and manipulation capabilities.
 | `remove()` | Remove this node from DOM |
 | `setInnerText(text)` | Set text content, replacing all children |
 | `setInnerHTML(html)` | Set inner HTML, replacing all children |
+
+### HTMLParser Class
+
+Chunked (streaming) parser for feeding HTML incrementally:
+
+| Method | Description |
+|--------|-------------|
+| `new HTMLParser([:scripting = bool])` | Create a streaming parser |
+| `feed(chunk)` | Feed one chunk of HTML |
+| `finish()` | Finish parsing → `HTML` document |
+
+```ring
+parser = new HTMLParser([])
+parser.feed("<html><body><h")
+parser.feed("1>Split tag</h1></body></html>")
+doc = parser.finish()
+```
 
 ## 🛠️ Development
 
