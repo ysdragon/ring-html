@@ -13,3 +13,6 @@ ok
 
 # Load the Ring HTML Class and Constants.
 load "src/html.ring"
+
+# Load the URL and URLSearchParams classes.
+load "src/url.ring"

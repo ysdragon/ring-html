@@ -95,13 +95,33 @@ The main document parser class.
 | Method | Description |
 |--------|-------------|
 | `new HTML(html)` | Parse HTML string and create document |
+| `new HTML([:html = html, :scripting = bool])` | Parse with options; `:scripting` enables browser-style `<noscript>` handling (default `false`) |
+| `new HTML([:styles = true])` | Parse with the CSS style engine enabled, so `<style>` rules cascade into `node.style()` (combine with `:html` or `:bytes`) |
+| `new HTML([:mutations = observer])` | Attach a `MutationObserver` before parsing, so parse-time mutations also fire events |
+| `enableObserver(observer)` | Attach a `MutationObserver` to an already-parsed document |
+| `disableObserver()` | Detach the current observer |
+| `observerEnabled()` | Whether an observer is attached → `bool` |
+| `enableStyles()` | Enable the CSS style engine on an already-parsed document (powers style accessors/mutators; stylesheet rules themselves apply when enabled at parse time via `:styles`) |
+| `stylesEnabled()` | Whether the CSS style engine is enabled for this document → `bool` |
+| `new HTML([:bytes = rawBytes])` | Parse raw bytes, auto-detecting the encoding (BOM / `<meta charset>` prescan) and decoding to UTF-8 |
+| `encoding()` | Get the detected encoding name (e.g. `"windows-1251"`, `"utf-8"`) |
+| `scripting()` | Get whether scripting was enabled for this document → `bool` |
 | `find(selector)` | Find all elements matching CSS selector → `[HTMLNode, ...]` |
 | `findAttr(selector, attrName)` | Find all elements matching CSS selector and return attribute values → `[string, ...]` |
+| `getElementById(id)` | Get the first element with the given id → `HTMLNode` or `NULL` |
+| `getElementsByTagName(tagName)` | Get all elements with the given tag name → `[HTMLNode, ...]` |
+| `getElementsByClassName(className)` | Get all elements with the given class name → `[HTMLNode, ...]` |
 | `body()` | Get the `<body>` element → `HTMLNode` |
 | `head()` | Get the `<head>` element → `HTMLNode` |
 | `root()` / `html()` | Get the `<html>` root element → `HTMLNode` |
 | `createNode(tagName)` | Create a new element → `HTMLNode` |
 | `createTextNode(text)` | Create a new text node → `HTMLNode` |
+| `createComment(text)` | Create a new comment node → `HTMLNode` |
+| `createDocumentFragment()` | Create a new document fragment → `HTMLNode` |
+| `parseFragment(html)` | Parse an HTML fragment in a `div` context; returns a root `HTMLNode` whose children are the parsed nodes |
+| `parseFragmentIn(html, contextTag)` | Parse an HTML fragment in the context of a tag (e.g. `"table"`, `"tr"`, `"title"`) |
+| `serializeExt(options)` | Serialize the document with the extended serializer (see `HTMLNode.serializeExt`) |
+| `prettyHTML()` | Serialize the document with pretty-printing |
 
 ### HTMLNode Class
 
@@ -111,10 +131,27 @@ Represents a DOM node with full navigation and manipulation capabilities.
 
 | Method | Description |
 |--------|-------------|
-| `text()` | Get combined text content of node and children |
+| `text()` / `textContent()` | Get combined text content of node and children |
+| `setTextContent(text)` | Set text content, replacing all children |
 | `html()` | Get outer HTML (includes the tag itself) |
 | `innerHTML()` | Get inner HTML (children only) |
 | `tag()` | Get tag name (e.g., `"div"`, `"p"`) |
+| `serializeExt(options)` | Extended serialization with options hash (`:pretty`, `:indent`, `:skipComments`, `:skipWhitespace`, `:replaceNewline`, `:raw`, `:withoutClosing`, `:withNamespace`, `:fullDoctype`, `:childrenOnly`) |
+| `prettyHTML()` | Pretty-printed serialization of this node |
+
+#### CSS Style
+
+| Method | Description |
+|--------|-------------|
+| `style(name)` | Get the cascaded value of a CSS property (from `<style>` rules and the `style` attribute) → `string` or `NULL` |
+| `setStyle(name, value)` | Set a CSS property (setting `""` removes it) |
+| `removeStyle(name)` | Remove all declarations for a CSS property from this element |
+| `styleText()` | Get all CSS declarations applying to this element as text |
+| `setStyleText(cssText)` | Parse and apply CSS declarations (e.g. `"color: red; width: 10px;"`) |
+
+Styles cascade from `<style>` elements only when the document was parsed with
+`:styles = true` (see `HTML`); the style accessors enable the style engine
+automatically otherwise.
 
 #### Attributes
 
@@ -132,8 +169,17 @@ Represents a DOM node with full navigation and manipulation capabilities.
 |--------|-------------|
 | `find(selector)` | Find descendants matching selector |
 | `findAttr(selector, attrName)` | Find descendants matching selector and return attribute values → `[string, ...]` |
+| `getElementById(id)` | Get the first descendant with the given id → `HTMLNode` or `NULL` |
+| `getElementsByTagName(tagName)` | Get all descendants with the given tag name → `[HTMLNode, ...]` |
+| `getElementsByClassName(className)` | Get all descendants with the given class name → `[HTMLNode, ...]` |
+| `matches(selector)` | Check whether this node matches the CSS selector → `bool` |
+| `closest(selector)` | Get the nearest ancestor (including self) matching the selector → `HTMLNode` or `NULL` |
+| `contains(other)` | Check whether `other` is this node or one of its descendants → `bool` |
 | `parent()` | Get parent node |
 | `children()` | Get all child nodes → `[HTMLNode, ...]` |
+| `childNodes()` | Get all child nodes, including text and comment nodes |
+| `nodeType()` | Get the numeric node type (1=element, 3=text, 8=comment, 11=fragment, ...) |
+| `nodeName()` | Get the node name (tag name for elements, `#text`/`#comment`/... otherwise) |
 | `firstChild()` | Get first child element |
 | `lastChild()` | Get last child element |
 | `next_sibling()` | Get next sibling node |
@@ -144,11 +190,91 @@ Represents a DOM node with full navigation and manipulation capabilities.
 | Method | Description |
 |--------|-------------|
 | `appendChild(node)` | Append a child node |
+| `replaceChild(newNode, oldNode)` | Replace an existing child node |
+| `cloneNode(deep)` | Clone this node; pass `1` to also clone its children → `HTMLNode` |
 | `insertBefore(node)` | Insert node before this one |
 | `insertAfter(node)` | Insert node after this one |
 | `remove()` | Remove this node from DOM |
 | `setInnerText(text)` | Set text content, replacing all children |
 | `setInnerHTML(html)` | Set inner HTML, replacing all children |
+
+### MutationObserver Class
+
+Observes DOM mutations and dispatches them to named global Ring functions.
+Handlers receive the affected node as a node pointer — wrap it with
+`new HTMLNode(node)` to use the node API. Only element nodes are dispatched.
+
+| Method | Description |
+|--------|-------------|
+| `new MutationObserver([:inserted = f, :removed = f, :moved = f, :attrChanged = f])` | Create an observer from handler names |
+| `inserted(funcName)` | Handler called when a node is inserted → `f(node)` |
+| `removed(funcName)` | Handler called when a node is removed → `f(node)` |
+| `moved(funcName)` | Handler called when a node is moved → `f(node)` |
+| `attrChanged(funcName)` | Handler called on attribute changes → `f(node, name, oldValue, newValue)` |
+
+```ring
+obs = new MutationObserver([:inserted = "onInserted"])
+doc = new HTML([:html = html, :mutations = obs])
+
+func onInserted node
+	? "inserted: " + new HTMLNode(node).tag()
+```
+
+Notes: one observer per document. Events fire during parsing (when attached
+via `:mutations`) and for later mutations. In Ring subthread VMs
+(`ringthreads` workers) callbacks are suppressed — mutations still apply.
+
+### HTMLParser Class
+
+Chunked (streaming) parser for feeding HTML incrementally:
+
+| Method | Description |
+|--------|-------------|
+| `new HTMLParser([:scripting = bool])` | Create a streaming parser |
+| `feed(chunk)` | Feed one chunk of HTML |
+| `finish()` | Finish parsing → `HTML` document |
+
+```ring
+parser = new HTMLParser([])
+parser.feed("<html><body><h")
+parser.feed("1>Split tag</h1></body></html>")
+doc = parser.finish()
+```
+
+### URL Class
+
+WHATWG-compliant URL parsing and resolution:
+
+| Method | Description |
+|--------|-------------|
+| `new URL(string)` | Parse an absolute URL |
+| `new URL([:url = ref, :base = base])` | Resolve `ref` against a base URL |
+| `href()` / `toString()` | Full serialized URL |
+| `scheme()` / `protocol()` | Scheme without / with trailing colon |
+| `username()` / `password()` | Credentials |
+| `hostname()` / `host()` / `port()` | Host name, `host[:port]`, port (`NULL` if none) |
+| `pathname()` | The path |
+| `search()` | Query including `?`, or `""` |
+| `hash()` | Fragment including `#`, or `""` |
+| `origin()` | `scheme://host[:port]`, or `"null"` |
+| `searchParams()` | Query parameters as `URLSearchParams` |
+| `resolve(reference)` | Resolve a relative reference against this URL → `URL` |
+
+### URLSearchParams Class
+
+| Method | Description |
+|--------|-------------|
+| `new URLSearchParams(query)` | Parse a query string (leading `?` optional) |
+| `getParam(name)` | First value for `name`, or `NULL` (`get` is a Ring keyword) |
+| `getAll(name)` | All values for `name` → `[string, ...]` |
+| `has(name)` | Whether `name` exists → `bool` |
+| `append(name, value)` | Append a pair (duplicates kept) |
+| `set(name, value)` | Set a pair, replacing existing entries |
+| `delete(name)` | Delete all pairs with `name` |
+| `sort()` | Sort pairs by name |
+| `entries()` | All `[name, value]` pairs in order |
+| `keys()` / `values()` | All names / values in order |
+| `toString()` | Serialize to a query string |
 
 ## 🛠️ Development
 

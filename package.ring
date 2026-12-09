@@ -5,11 +5,11 @@ aPackageInfo = [
 	:developer = "ysdragon",
 	:email = "",
 	:license = "MIT License",
-	:version = "1.0.5",
+	:version = "1.0.6",
 	:ringversion = "1.27",
 	:versions = 	[
 		[
-			:version = "1.0.5",
+			:version = "1.0.6",
 			:branch = "master"
 		]
 	],
@@ -29,6 +29,7 @@ aPackageInfo = [
 		"package.ring",
 		"src/c_src/ring_html.c",
 		"src/html.ring",
+		"src/url.ring",
 		"src/utils/color.ring",
 		"src/utils/install.ring",
 		"src/utils/uninstall.ring",
@@ -41,6 +42,10 @@ aPackageInfo = [
 		"examples/07_xml_parsing.ring",
 		"examples/08_dom_manipulation.ring",
 		"examples/09_unicode_international.ring",
+		"examples/10_dom_helpers.ring",
+		"examples/11_parsing_power.ring",
+		"examples/12_styles_and_url.ring",
+		"examples/13_mutation_observer.ring",
 		"img/logo.png"
 	],
 	:ringfolderfiles = 	[
